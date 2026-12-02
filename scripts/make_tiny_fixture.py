@@ -63,16 +63,16 @@ def build_tiny_llama(seed: int, dtype: torch.dtype) -> tuple[LlamaForCausalLM, d
 
     # Use non-trivial deterministic weights (including RMSNorm gamma != 1.0)
     # so unit tests catch missing scale multiplications or transposed layouts.
+    # Cast parameters (not non-persistent FP32 rotary_emb buffers) to target dtype.
     with torch.no_grad():
         for name, param in sorted(model.named_parameters()):
             if "norm" in name:
                 noise = torch.randn(param.shape, dtype=torch.float32) * 0.05
-                param.copy_(1.0 + noise)
+                param.data = (1.0 + noise).to(dtype=dtype)
             else:
                 init = torch.randn(param.shape, dtype=torch.float32) * 0.05
-                param.copy_(init)
+                param.data = init.to(dtype=dtype)
 
-    model = model.to(dtype=dtype)
     model.eval()
     return model, config_dict
 
@@ -111,10 +111,14 @@ def export_fixture(out_dir: Path, seed: int, dtype_name: str, verify: bool) -> N
     if verify:
         reloaded = AutoModelForCausalLM.from_pretrained(
             str(out_dir),
-            torch_dtype=dtype,
+            dtype=dtype,
             local_files_only=True,
         )
         reloaded.eval()
+        for name, expected in state_dict.items():
+            actual = reloaded.state_dict()[name]
+            if not torch.equal(expected, actual):
+                raise RuntimeError(f"Tensor mismatch after reload for {name}")
         with torch.no_grad():
             sample_ids = torch.tensor([[1, 5, 17, 42]], dtype=torch.long)
             out_orig = model(sample_ids).logits.float()
