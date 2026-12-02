@@ -1,0 +1,44 @@
+# Engine Architecture & Implementation Notes
+
+This is my living engineering reference for the inference engine. I update it in the same commit as every completed phase so the tensor layouts, numeric tolerances, and bugs I hit stay documented alongside the code.
+
+---
+
+## 1. Locked Architectural Decisions (Pre-Phase 0)
+
+- **Target Model:** `TinyLlama-1.1B-Chat-v1.0` (`22` layers, `d=2048`, `32` Q heads, `4` KV heads, `head_dim=64`, `d_ff=5632`, `vocab=32000`, `max_seq_len=2048`).
+- **CI Fixture:** Synthetic 2-layer Llama model (`d=64`, `4` Q heads, `2` KV heads, `d_ff=128`, `vocab=256`, `~150 KB`) for fast CPU-only tests in GitHub Actions.
+- **RoPE Convention:** **HuggingFace half-split** pairing `(x[i], x[i + head_dim / 2])` matching `transformers.models.llama.modeling_llama.apply_rotary_pos_emb` (distinct from `llama.cpp`'s interleaved `(x[2i], x[2i + 1])` convention).
+- **Attention Layout:** Native GQA (`kv_head = q_head / (n_heads / n_kv_heads)`) from Day 1.
+- **KV Cache Layout:** Single pre-allocated contiguous GPU buffer of shape `[n_layers, 2, max_seq_len, n_kv_heads, head_dim]` to avoid per-token allocations and keep decode attention reads coalesced.
+
+---
+
+## 2. Numeric Verification Gates
+
+| Stage | Reference | Max Abs Error Gate | Status |
+| :--- | :--- | :---: | :---: |
+| Individual CPU FP32 ops | PyTorch FP32 | `<= 1e-5` | Pending (`ENG-06`) |
+| Full CPU FP32 forward pass | PyTorch FP32 | `<= 1e-4` | Pending (`ENG-07`) |
+| Full GPU FP32 forward pass | PyTorch FP32 | `<= 1e-3` | Pending (`ENG-10`) |
+| KV-cached greedy decode (128 tok) | Phase 1 uncached | 100% token-identical | Pending (`ENG-12`) |
+| GPU FP16 forward pass | Engine FP32 | `<= 5e-3` | Pending (`ENG-16`) |
+| GPU INT8 (`.q8`) GEMV | Exact dequant FP32 | `<= 1e-4` + WikiText-2 PPL | Pending (`ENG-21`/`22`) |
+
+---
+
+## 3. Tensor Shapes, Memory Layouts & Arena Design
+
+*I'll populate exact sub-buffer offsets, 256-byte alignment rules, and CUDA launch configurations here as Phase 1 (`ENG-04`–`ENG-10`) and Phase 2 (`ENG-11`–`ENG-15`) land.*
+
+---
+
+## 4. Quantization Format (`.q8`) & Kernels
+
+*I'll document the finalized `.q8` binary layout, per-row scale handling, and W8A16/`__dp4a` kernel designs here in Phase 3b (`ENG-20`–`ENG-21`).*
+
+---
+
+## 5. Engineering Decision Log & Gotchas
+
+*I record every deviation from [`docs/prd.md`](./prd.md) and non-obvious bug I resolve during bring-up here.*
