@@ -1,0 +1,91 @@
+cmake_minimum_required(VERSION 3.20)
+
+project(llm_inference_engine
+  VERSION 0.1.0
+  DESCRIPTION "Standalone C++17/CUDA LLM inference engine from scratch"
+  LANGUAGES CXX
+)
+
+# ------------------------------------------------------------------------------
+# Build Options
+# ------------------------------------------------------------------------------
+option(ENABLE_CUDA "Enable CUDA backend targeting NVIDIA Tesla T4 (sm_75)" OFF)
+option(LLM_BUILD_TESTS "Build GoogleTest unit test suite" ON)
+option(LLM_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+
+# ------------------------------------------------------------------------------
+# Language & Global Settings
+# ------------------------------------------------------------------------------
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type (Debug, Release, RelWithDebInfo)" FORCE)
+endif()
+
+# ------------------------------------------------------------------------------
+# Shared Interface Target for Compiler Flags & Project Includes
+# ------------------------------------------------------------------------------
+add_library(llm_project_options INTERFACE)
+target_compile_features(llm_project_options INTERFACE cxx_std_17)
+target_include_directories(llm_project_options INTERFACE
+  ${CMAKE_CURRENT_SOURCE_DIR}/src
+)
+
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang")
+  target_compile_options(llm_project_options INTERFACE
+    $<$<COMPILE_LANGUAGE:CXX>:-Wall -Wextra -Wpedantic>
+  )
+  if(LLM_WARNINGS_AS_ERRORS)
+    target_compile_options(llm_project_options INTERFACE
+      $<$<COMPILE_LANGUAGE:CXX>:-Werror>
+    )
+  endif()
+endif()
+
+# ------------------------------------------------------------------------------
+# Optional CUDA Configuration (Tesla T4 / sm_75)
+# ------------------------------------------------------------------------------
+if(ENABLE_CUDA)
+  enable_language(CUDA)
+  set(CMAKE_CUDA_STANDARD 17)
+  set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+  set(CMAKE_CUDA_EXTENSIONS OFF)
+
+  if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
+    set(CMAKE_CUDA_ARCHITECTURES 75 CACHE STRING "Target CUDA SM architecture (75 = Tesla T4)" FORCE)
+  endif()
+
+  find_package(CUDAToolkit REQUIRED)
+  target_compile_definitions(llm_project_options INTERFACE LLM_CUDA_ENABLED=1)
+  target_link_libraries(llm_project_options INTERFACE CUDA::cudart)
+  target_compile_options(llm_project_options INTERFACE
+    $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr -Xcompiler=-Wall,-Wextra>
+  )
+  message(STATUS "CUDA backend: ENABLED (CMAKE_CUDA_ARCHITECTURES=${CMAKE_CUDA_ARCHITECTURES})")
+else()
+  target_compile_definitions(llm_project_options INTERFACE LLM_CUDA_ENABLED=0)
+  message(STATUS "CUDA backend: DISABLED (CPU-only build)")
+endif()
+
+# ------------------------------------------------------------------------------
+# Testing (GoogleTest v1.14.0)
+# ------------------------------------------------------------------------------
+if(LLM_BUILD_TESTS)
+  enable_testing()
+  include(FetchContent)
+
+  set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+  set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+
+  FetchContent_Declare(
+    googletest
+    URL https://github.com/google/googletest/archive/refs/tags/v1.14.0.tar.gz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  )
+  FetchContent_MakeAvailable(googletest)
+
+  add_subdirectory(tests)
+endif()
