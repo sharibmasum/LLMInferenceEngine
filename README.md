@@ -44,7 +44,7 @@ HuggingFace .safetensors + config.json + tokenizer.json
 
 | Phase | Milestone | Scope | Status |
 | :--- | :--- | :--- | :---: |
-| **Phase 0** | Setup & Reference | CMake C++17/CUDA build, CPU-only GitHub Actions CI, synthetic 2-layer Llama fixture, PyTorch golden-logits exporter | In Progress |
+| **Phase 0** | Setup & Reference | CMake C++17/CUDA build, CPU-only GitHub Actions CI, synthetic 2-layer Llama fixture, PyTorch golden-logits exporter | Complete |
 | **Phase 1** | One Model, One Forward Pass | `config.json` + zero-copy `mmap` `.safetensors` loader, CPU FP32 ops & forward pass, naive CUDA FP32 kernels, PyTorch logit parity | Planned |
 | **Phase 2** | Autoregressive Engine | Contiguous GPU KV cache (prefill vs. decode), standalone C++ BPE tokenizer, sampling (greedy/temp/top-k/top-p), streaming CLI, FP32 baseline | Planned |
 | **Phase 3** | Fast Kernels, INT8 & Benchmarks | FP16 path, vectorized CUDA decode GEMV, tiled prefill GEMM, fused decode ops, per-channel INT8 `.q8` quantization + GEMV, WikiText-2 PPL eval, head-to-head `llama.cpp` benchmark + Nsight Compute analysis | Planned |

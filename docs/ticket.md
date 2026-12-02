@@ -23,7 +23,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 | :--- | :---: | :--- | :---: | :---: | :---: | :--- | :--- |
 | **ENG-01** | `[x]` | CMake C++17/CUDA Build, GoogleTest & CPU CI | M0 | P0 | BENCH | FR-01, NFR-02, NFR-08 | — |
 | **ENG-02** | `[x]` | Synthetic 2-Layer Llama Fixture Generator | M0 | P0 | BENCH | FR-03, NFR-02 | ENG-01 |
-| **ENG-03** | `[ ]` | PyTorch / HuggingFace Golden Reference Exporter | M0 | P0 | BENCH | FR-02 | ENG-02 |
+| **ENG-03** | `[x]` | PyTorch / HuggingFace Golden Reference Exporter | M0 | P0 | BENCH | FR-02 | ENG-02 |
 | **ENG-04** | `[ ]` | Core Tensor Abstraction & `config.json` Parser | M1a | P0 | LOAD | FR-04 | ENG-01 |
 | **ENG-05** | `[ ]` | Zero-Copy `.safetensors` `mmap` Weight Loader | M1a | P0 | LOAD | FR-05 | ENG-04 |
 | **ENG-06** | `[ ]` | CPU FP32 Reference Operators & Per-Op Parity Tests | M1a | P0 | OPS | FR-06, NFR-01 | ENG-03, ENG-04 |
@@ -81,10 +81,10 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 - **Priority:** P0 | **Area:** `BENCH` | **PRD Refs:** `FR-02`, Section 8.3 | **Depends On:** `ENG-02`
 - **Files:** `scripts/golden_ref.py`, `scripts/compare_logits.py`
 - **Tasks:**
-  - [ ] Implement `scripts/golden_ref.py` accepting `--model`, `--tokens` (comma-separated IDs) or `--prompt`, `--out-dir`, and `--dump-layers`.
-  - [ ] Run HuggingFace PyTorch model in FP32 `eval()` mode (`torch.no_grad()`), writing `prompt_tokens.bin` (`int32[T]`) and `logits_ref.bin` (`float32[T, vocab_size]`).
-  - [ ] When `--dump-layers` is passed, hook and dump `layer_dumps/embed.bin`, `layer_{i}_post_attn.bin`, `layer_{i}_out.bin`, and `final_norm.bin` as contiguous little-endian FP32 binaries.
-  - [ ] Add `scripts/compare_logits.py` to compare two logit binaries, reporting max abs error, mean abs error, cosine similarity, and top-5 predicted token IDs.
+  - [x] Implement `scripts/golden_ref.py` accepting `--model`, `--tokens` (comma-separated IDs) or `--prompt`, `--out-dir`, and `--dump-layers`.
+  - [x] Run HuggingFace PyTorch model in FP32 `eval()` mode (`torch.no_grad()`), writing `prompt_tokens.bin` (`int32[T]`) and `logits_ref.bin` (`float32[T, vocab_size]`).
+  - [x] When `--dump-layers` is passed, hook and dump `layer_dumps/embed.bin`, `layer_{i}_post_attn.bin`, `layer_{i}_out.bin`, and `final_norm.bin` as contiguous little-endian FP32 binaries.
+  - [x] Add `scripts/compare_logits.py` to compare two logit binaries, reporting max abs error, mean abs error, cosine similarity, and top-5 predicted token IDs.
 - **Acceptance Criteria:**
   - Runs end-to-end on the tiny 2-layer fixture in `< 2s` on CPU and supports `TinyLlama-1.1B-Chat-v1.0` without code changes.
   - Binary output layout matches Section 8.3 of `docs/prd.md`.
