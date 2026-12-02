@@ -1,0 +1,52 @@
+{
+  "model": "tests/fixtures/tiny_llama",
+  "tokens": [
+    1,
+    5,
+    17,
+    42,
+    7,
+    128,
+    3,
+    99
+  ],
+  "seq_len": 8,
+  "hidden_size": 64,
+  "num_hidden_layers": 2,
+  "vocab_size": 256,
+  "last_only": false,
+  "logits_shape": [
+    8,
+    256
+  ],
+  "top5_last_token": [
+    {
+      "token_id": 11,
+      "logit": 1.3175307512283325
+    },
+    {
+      "token_id": 71,
+      "logit": 1.0648930072784424
+    },
+    {
+      "token_id": 148,
+      "logit": 1.0428704023361206
+    },
+    {
+      "token_id": 149,
+      "logit": 0.9217506051063538
+    },
+    {
+      "token_id": 166,
+      "logit": 0.9123036861419678
+    }
+  ],
+  "layer_dumps": [
+    "layer_dumps/embed.bin",
+    "layer_dumps/layer_0_post_attn.bin",
+    "layer_dumps/layer_0_out.bin",
+    "layer_dumps/layer_1_post_attn.bin",
+    "layer_dumps/layer_1_out.bin",
+    "layer_dumps/final_norm.bin"
+  ]
+}
