@@ -41,4 +41,5 @@ This is my living engineering reference for the inference engine. I update it in
 
 ## 5. Engineering Decision Log & Gotchas
 
-*I record every deviation from [`docs/prd.md`](./prd.md) and non-obvious bug I resolve during bring-up here.*
+- **Phase 0 (`ENG-02`) — Keep RoPE `inv_freq` in FP32 even for FP16/BF16 models:** Calling `model.to(dtype=torch.float16)` on a HuggingFace `LlamaForCausalLM` downcasts the non-persistent `rotary_emb.inv_freq` buffer to FP16, causing a `1 ULP` (`9.77e-4`) logit drift against `AutoModelForCausalLM.from_pretrained(..., dtype=torch.float16)` which keeps `inv_freq` in FP32. In both `scripts/make_tiny_fixture.py` and the upcoming C++/CUDA RoPE kernels, inverse frequencies stay in FP32.
+- **Phase 0 (`ENG-02` / `ENG-03`) — Deterministic CI fixture & golden reference:** Checked in `tests/fixtures/tiny_llama/` (seed `42`, FP32, 21 tensors, 106,816 params, 419.3 KiB, `model.safetensors` SHA-256 `24c6f595b94be92a870ceba72ce4c46a78ff9762f7daa8b4655d50d203e752b5`) alongside its 8-token PyTorch eager-attention golden logits and 6 layer dumps under `tests/fixtures/tiny_llama/golden/` (`top-5` last-token IDs: `[11, 71, 148, 149, 166]`). All Phase 1 C++ CI parity tests run directly against these files without needing PyTorch installed in CI.
