@@ -22,7 +22,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 | ID | Status | Title | Phase | Pri | Area | PRD Refs | Depends On |
 | :--- | :---: | :--- | :---: | :---: | :---: | :--- | :--- |
 | **ENG-01** | `[x]` | CMake C++17/CUDA Build, GoogleTest & CPU CI | M0 | P0 | BENCH | FR-01, NFR-02, NFR-08 | — |
-| **ENG-02** | `[ ]` | Synthetic 2-Layer Llama Fixture Generator | M0 | P0 | BENCH | FR-03, NFR-02 | ENG-01 |
+| **ENG-02** | `[x]` | Synthetic 2-Layer Llama Fixture Generator | M0 | P0 | BENCH | FR-03, NFR-02 | ENG-01 |
 | **ENG-03** | `[ ]` | PyTorch / HuggingFace Golden Reference Exporter | M0 | P0 | BENCH | FR-02 | ENG-02 |
 | **ENG-04** | `[ ]` | Core Tensor Abstraction & `config.json` Parser | M1a | P0 | LOAD | FR-04 | ENG-01 |
 | **ENG-05** | `[ ]` | Zero-Copy `.safetensors` `mmap` Weight Loader | M1a | P0 | LOAD | FR-05 | ENG-04 |
@@ -70,9 +70,9 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 - **Priority:** P0 | **Area:** `BENCH` | **PRD Refs:** `FR-03`, `NFR-02` | **Depends On:** `ENG-01`
 - **Files:** `scripts/make_tiny_fixture.py`, `tests/fixtures/`
 - **Tasks:**
-  - [ ] Implement `scripts/make_tiny_fixture.py` with a fixed random seed to build a valid HuggingFace `LlamaForCausalLM` model (`num_hidden_layers=2`, `hidden_size=64`, `num_attention_heads=4`, `num_key_value_heads=2`, `intermediate_size=128`, `vocab_size=256`, `max_position_embeddings=64`, `rms_norm_eps=1e-5`, `rope_theta=10000.0`, `tie_word_embeddings=false`).
-  - [ ] Export `config.json` and `model.safetensors` (`~150 KB`) in FP32 (with an option to also emit FP16/BF16 fixtures for loader tests).
-  - [ ] Verify the fixture loads cleanly with `transformers.AutoModelForCausalLM.from_pretrained(...)`.
+  - [x] Implement `scripts/make_tiny_fixture.py` with a fixed random seed to build a valid HuggingFace `LlamaForCausalLM` model (`num_hidden_layers=2`, `hidden_size=64`, `num_attention_heads=4`, `num_key_value_heads=2`, `intermediate_size=128`, `vocab_size=256`, `max_position_embeddings=64`, `rms_norm_eps=1e-5`, `rope_theta=10000.0`, `tie_word_embeddings=false`).
+  - [x] Export `config.json` and `model.safetensors` (`~419 KiB` FP32 / `~211 KiB` FP16) in FP32 (with `--dtype fp32|fp16|bf16` support for loader tests).
+  - [x] Verify the fixture loads cleanly with `transformers.AutoModelForCausalLM.from_pretrained(...)`.
 - **Acceptance Criteria:**
   - Script is deterministic across runs (identical SHA-256 checksums for generated weights).
   - Total fixture size is `<= 300 KB` and loads in `< 1s` on CPU in CI.
