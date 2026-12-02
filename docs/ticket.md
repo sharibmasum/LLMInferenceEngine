@@ -21,7 +21,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 
 | ID | Status | Title | Phase | Pri | Area | PRD Refs | Depends On |
 | :--- | :---: | :--- | :---: | :---: | :---: | :--- | :--- |
-| **ENG-01** | `[ ]` | CMake C++17/CUDA Build, GoogleTest & CPU CI | M0 | P0 | BENCH | FR-01, NFR-02, NFR-08 | — |
+| **ENG-01** | `[x]` | CMake C++17/CUDA Build, GoogleTest & CPU CI | M0 | P0 | BENCH | FR-01, NFR-02, NFR-08 | — |
 | **ENG-02** | `[ ]` | Synthetic 2-Layer Llama Fixture Generator | M0 | P0 | BENCH | FR-03, NFR-02 | ENG-01 |
 | **ENG-03** | `[ ]` | PyTorch / HuggingFace Golden Reference Exporter | M0 | P0 | BENCH | FR-02 | ENG-02 |
 | **ENG-04** | `[ ]` | Core Tensor Abstraction & `config.json` Parser | M1a | P0 | LOAD | FR-04 | ENG-01 |
@@ -58,10 +58,10 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 - **Priority:** P0 | **Area:** `BENCH` | **PRD Refs:** `FR-01`, `NFR-02`, `NFR-08` | **Depends On:** None
 - **Files:** `CMakeLists.txt`, `tests/CMakeLists.txt`, `.github/workflows/ci.yml`, `scripts/setup.sh`, `scripts/requirements.txt`
 - **Tasks:**
-  - [ ] Create root `CMakeLists.txt` (`cmake_minimum_required(VERSION 3.20)`) enforcing C++17, strict warnings (`-Wall -Wextra`), and an `ENABLE_CUDA` option (`OFF` for macOS/Linux CPU-only builds, `ON` targeting `CMAKE_CUDA_ARCHITECTURES 75` for Tesla T4).
-  - [ ] Integrate GoogleTest `v1.14.0` (via `FetchContent`) and enable `CTest` with a smoke unit test.
-  - [ ] Add `.github/workflows/ci.yml` to build (`-DENABLE_CUDA=OFF`) and run `ctest --output-on-failure` on every push and PR.
-  - [ ] Create `scripts/setup.sh` and `scripts/requirements.txt` documenting Python dependencies (`torch`, `transformers`, `safetensors`, `numpy`, `matplotlib`) and `TinyLlama-1.1B-Chat-v1.0` download instructions.
+  - [x] Create root `CMakeLists.txt` (`cmake_minimum_required(VERSION 3.20)`) enforcing C++17, strict warnings (`-Wall -Wextra`), and an `ENABLE_CUDA` option (`OFF` for macOS/Linux CPU-only builds, `ON` targeting `CMAKE_CUDA_ARCHITECTURES 75` for Tesla T4).
+  - [x] Integrate GoogleTest `v1.14.0` (via `FetchContent`) and enable `CTest` with a smoke unit test.
+  - [x] Add `.github/workflows/ci.yml` to build (`-DENABLE_CUDA=OFF`) and run `ctest --output-on-failure` on every push and PR.
+  - [x] Create `scripts/setup.sh` and `scripts/requirements.txt` documenting Python dependencies (`torch`, `transformers`, `safetensors`, `numpy`, `matplotlib`) and `TinyLlama-1.1B-Chat-v1.0` download instructions.
 - **Acceptance Criteria:**
   - `cmake -B build -DENABLE_CUDA=OFF && cmake --build build && ctest --test-dir build` succeeds cleanly on macOS and Linux CI.
   - `cmake -B build -DENABLE_CUDA=ON` configures cleanly with `nvcc` targeting `sm_75`.
