@@ -44,13 +44,16 @@ void write_safetensors_file(const std::string& path,
                             const std::string& header_json,
                             const std::vector<std::uint8_t>& payload) {
   const std::uint64_t header_len = static_cast<std::uint64_t>(header_json.size());
-  std::vector<std::uint8_t> bytes;
-  bytes.reserve(8 + header_json.size() + payload.size());
-  for (int i = 0; i < 8; ++i) {
-    bytes.push_back(static_cast<std::uint8_t>((header_len >> (8 * i)) & 0xFFu));
+  std::vector<std::uint8_t> bytes(8 + header_json.size() + payload.size());
+  for (std::size_t i = 0; i < 8; ++i) {
+    bytes[i] = static_cast<std::uint8_t>((header_len >> (8 * i)) & 0xFFu);
   }
-  bytes.insert(bytes.end(), header_json.begin(), header_json.end());
-  bytes.insert(bytes.end(), payload.begin(), payload.end());
+  if (!header_json.empty()) {
+    std::memcpy(bytes.data() + 8, header_json.data(), header_json.size());
+  }
+  if (!payload.empty()) {
+    std::memcpy(bytes.data() + 8 + header_json.size(), payload.data(), payload.size());
+  }
   write_raw_file(path, bytes);
 }
 
