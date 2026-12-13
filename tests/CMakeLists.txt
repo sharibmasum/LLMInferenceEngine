@@ -20,3 +20,15 @@ target_compile_definitions(test_config PRIVATE
   LLM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
 )
 gtest_discover_tests(test_config)
+
+add_executable(test_safetensors
+  test_safetensors.cpp
+)
+target_link_libraries(test_safetensors PRIVATE
+  llm_core
+  GTest::gtest_main
+)
+target_compile_definitions(test_safetensors PRIVATE
+  LLM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+gtest_discover_tests(test_safetensors)
