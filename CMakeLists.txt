@@ -71,6 +71,15 @@ else()
 endif()
 
 # ------------------------------------------------------------------------------
+# Core Library (Tensor, JSON, ModelConfig, Loaders, Tokenizer)
+# ------------------------------------------------------------------------------
+add_library(llm_core STATIC
+  src/core/json.cpp
+  src/core/config.cpp
+)
+target_link_libraries(llm_core PUBLIC llm_project_options)
+
+# ------------------------------------------------------------------------------
 # Testing (GoogleTest v1.14.0)
 # ------------------------------------------------------------------------------
 if(LLM_BUILD_TESTS)

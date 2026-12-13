@@ -8,3 +8,15 @@ target_link_libraries(test_smoke PRIVATE
   GTest::gtest_main
 )
 gtest_discover_tests(test_smoke)
+
+add_executable(test_config
+  test_config.cpp
+)
+target_link_libraries(test_config PRIVATE
+  llm_core
+  GTest::gtest_main
+)
+target_compile_definitions(test_config PRIVATE
+  LLM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+gtest_discover_tests(test_config)

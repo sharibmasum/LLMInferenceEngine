@@ -24,7 +24,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 | **ENG-01** | `[x]` | CMake C++17/CUDA Build, GoogleTest & CPU CI | M0 | P0 | BENCH | FR-01, NFR-02, NFR-08 | — |
 | **ENG-02** | `[x]` | Synthetic 2-Layer Llama Fixture Generator | M0 | P0 | BENCH | FR-03, NFR-02 | ENG-01 |
 | **ENG-03** | `[x]` | PyTorch / HuggingFace Golden Reference Exporter | M0 | P0 | BENCH | FR-02 | ENG-02 |
-| **ENG-04** | `[ ]` | Core Tensor Abstraction & `config.json` Parser | M1a | P0 | LOAD | FR-04 | ENG-01 |
+| **ENG-04** | `[x]` | Core Tensor Abstraction & `config.json` Parser | M1a | P0 | LOAD | FR-04 | ENG-01 |
 | **ENG-05** | `[ ]` | Zero-Copy `.safetensors` `mmap` Weight Loader | M1a | P0 | LOAD | FR-05 | ENG-04 |
 | **ENG-06** | `[ ]` | CPU FP32 Reference Operators & Per-Op Parity Tests | M1a | P0 | OPS | FR-06, NFR-01 | ENG-03, ENG-04 |
 | **ENG-07** | `[ ]` | CPU FP32 Llama Forward Pass & `llm_forward` CLI | M1a | P0 | MODEL | FR-07, NFR-01, NFR-09 | ENG-05, ENG-06 |
@@ -97,12 +97,12 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 
 ### ENG-04: Core Tensor Abstraction & `config.json` Parser
 - **Priority:** P0 | **Area:** `LOAD` | **PRD Refs:** `FR-04`, Section 8.1 | **Depends On:** `ENG-01`
-- **Files:** `src/core/tensor.hpp`, `src/core/config.hpp`, `src/core/config.cpp`, `tests/test_config.cpp`
+- **Files:** `src/core/tensor.hpp`, `src/core/json.hpp`, `src/core/json.cpp`, `src/core/config.hpp`, `src/core/config.cpp`, `tests/test_config.cpp`
 - **Tasks:**
-  - [ ] Define lightweight non-owning/owning `TensorView` / `Tensor` and `DType` (`F32`, `F16`, `BF16`, `I8`) abstractions in `src/core/tensor.hpp` with shape, strides, byte size, and device tags (`CPU`, `CUDA`).
-  - [ ] Define `ModelConfig` in `src/core/config.hpp` matching Section 8.1 (`vocab_size`, `hidden_size`, `intermediate_size`, `num_hidden_layers`, `num_attention_heads`, `num_key_value_heads`, `max_position_embeddings`, `rms_norm_eps`, `rope_theta`, `tie_word_embeddings`, plus derived `head_dim` and `kv_group_size`).
-  - [ ] Implement `config.json` parser with validation (e.g., `hidden_size % num_attention_heads == 0`, `num_attention_heads % num_key_value_heads == 0`, default `rope_theta = 10000.0f` if omitted).
-  - [ ] Write unit tests in `tests/test_config.cpp` covering the tiny fixture config, `TinyLlama-1.1B` config, and malformed/missing field error cases.
+  - [x] Define lightweight non-owning/owning `TensorView` / `Tensor` and `DType` (`F32`, `F16`, `BF16`, `I8`) abstractions in `src/core/tensor.hpp` with shape, strides, byte size, and device tags (`CPU`, `CUDA`).
+  - [x] Define `ModelConfig` in `src/core/config.hpp` matching Section 8.1 (`vocab_size`, `hidden_size`, `intermediate_size`, `num_hidden_layers`, `num_attention_heads`, `num_key_value_heads`, `max_position_embeddings`, `rms_norm_eps`, `rope_theta`, `tie_word_embeddings`, plus derived `head_dim` and `kv_group_size`).
+  - [x] Implement `config.json` parser with validation (e.g., `hidden_size % num_attention_heads == 0`, `num_attention_heads % num_key_value_heads == 0`, default `rope_theta = 10000.0f` if omitted).
+  - [x] Write unit tests in `tests/test_config.cpp` covering the tiny fixture config, `TinyLlama-1.1B` config, and malformed/missing field error cases.
 - **Acceptance Criteria:**
   - All `test_config` unit tests pass in CPU CI.
 
