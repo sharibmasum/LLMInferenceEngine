@@ -29,7 +29,9 @@ This is my living engineering reference for the inference engine. I update it in
 
 ## 3. Tensor Shapes, Memory Layouts & Arena Design
 
-*I'll populate exact sub-buffer offsets, 256-byte alignment rules, and CUDA launch configurations here as Phase 1 (`ENG-04`–`ENG-10`) and Phase 2 (`ENG-11`–`ENG-15`) land.*
+- **Core abstractions (`ENG-04`):** `TensorView` provides a non-owning view (`data`, `shape`, `strides`, `DType`, `Device`, `read_only`) over either `mmap` host weights or mutable activation arenas; `Tensor` owns contiguous CPU byte buffers. A zero-dependency RFC 8259 recursive-descent JSON parser (`src/core/json.hpp/.cpp`) preserves exact `int64_t` offsets for multi-GB checkpoints.
+- **Weight loader (`ENG-05`):** `SafetensorsFile` (`src/core/safetensors.hpp/.cpp`) memory-maps `.safetensors` files read-only via POSIX `mmap` (closing the FD immediately after mapping), validates header lengths and tensor byte ranges against `numel(shape) * dtype_size(dtype)`, exposes zero-copy read-only `TensorView`s for all Llama weights (`LlamaWeightViews`, handling `tie_word_embeddings`), and converts `F16`/`BF16` tensors to contiguous `F32` on load using `std::memcpy`-safe unaligned reads.
+- *Activation arena sub-buffer offsets, 256-byte alignment rules, and CUDA launch configurations will be added as `ENG-07`–`ENG-10` land.*
 
 ---
 

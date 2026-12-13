@@ -25,7 +25,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 | **ENG-02** | `[x]` | Synthetic 2-Layer Llama Fixture Generator | M0 | P0 | BENCH | FR-03, NFR-02 | ENG-01 |
 | **ENG-03** | `[x]` | PyTorch / HuggingFace Golden Reference Exporter | M0 | P0 | BENCH | FR-02 | ENG-02 |
 | **ENG-04** | `[x]` | Core Tensor Abstraction & `config.json` Parser | M1a | P0 | LOAD | FR-04 | ENG-01 |
-| **ENG-05** | `[ ]` | Zero-Copy `.safetensors` `mmap` Weight Loader | M1a | P0 | LOAD | FR-05 | ENG-04 |
+| **ENG-05** | `[x]` | Zero-Copy `.safetensors` `mmap` Weight Loader | M1a | P0 | LOAD | FR-05 | ENG-04 |
 | **ENG-06** | `[ ]` | CPU FP32 Reference Operators & Per-Op Parity Tests | M1a | P0 | OPS | FR-06, NFR-01 | ENG-03, ENG-04 |
 | **ENG-07** | `[ ]` | CPU FP32 Llama Forward Pass & `llm_forward` CLI | M1a | P0 | MODEL | FR-07, NFR-01, NFR-09 | ENG-05, ENG-06 |
 | **ENG-08** | `[ ]` | CUDA Memory Helpers, Weight Upload & Activation Arena | M1b | P0 | OPS | FR-08, NFR-03, NFR-04 | ENG-07 |
@@ -110,11 +110,11 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 - **Priority:** P0 | **Area:** `LOAD` | **PRD Refs:** `FR-05` | **Depends On:** `ENG-04`
 - **Files:** `src/core/safetensors.hpp`, `src/core/safetensors.cpp`, `tests/test_safetensors.cpp`
 - **Tasks:**
-  - [ ] Implement RAII `mmap` file mapping (`open`/`fstat`/`mmap`/`munmap`) for `.safetensors` files.
-  - [ ] Parse the 8-byte little-endian header length and JSON tensor directory (`dtype`, `shape`, `data_offsets`), validating bounds against file size and ignoring `__metadata__`.
-  - [ ] Support `F32`, `F16`, and `BF16` tensors with helper conversion to `F32` on load for Phase 1.
-  - [ ] Map and validate every required Llama tensor name (`model.embed_tokens.weight`, `model.layers.{i}.*`, `model.norm.weight`, `lm_head.weight` or tied embedding).
-  - [ ] Write unit tests in `tests/test_safetensors.cpp` validating shapes, dtypes, and exact numerical values against the tiny fixture (including `F16` and `BF16` → `F32` conversion accuracy).
+  - [x] Implement RAII `mmap` file mapping (`open`/`fstat`/`mmap`/`munmap`) for `.safetensors` files.
+  - [x] Parse the 8-byte little-endian header length and JSON tensor directory (`dtype`, `shape`, `data_offsets`), validating bounds against file size and ignoring `__metadata__`.
+  - [x] Support `F32`, `F16`, and `BF16` tensors with helper conversion to `F32` on load for Phase 1.
+  - [x] Map and validate every required Llama tensor name (`model.embed_tokens.weight`, `model.layers.{i}.*`, `model.norm.weight`, `lm_head.weight` or tied embedding).
+  - [x] Write unit tests in `tests/test_safetensors.cpp` validating shapes, dtypes, and exact numerical values against the tiny fixture (including `F16` and `BF16` → `F32` conversion accuracy).
 - **Acceptance Criteria:**
   - Loads both tiny fixture and `TinyLlama-1.1B` `.safetensors` cleanly with zero leaks and clear error messages on missing/corrupt tensors.
 
