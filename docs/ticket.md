@@ -28,7 +28,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 | **ENG-05** | `[x]` | Zero-Copy `.safetensors` `mmap` Weight Loader | M1a | P0 | LOAD | FR-05 | ENG-04 |
 | **ENG-06** | `[x]` | CPU FP32 Reference Operators & Per-Op Parity Tests | M1a | P0 | OPS | FR-06, NFR-01 | ENG-03, ENG-04 |
 | **ENG-07** | `[x]` | CPU FP32 Llama Forward Pass & `llm_forward` CLI | M1a | P0 | MODEL | FR-07, NFR-01, NFR-09 | ENG-05, ENG-06 |
-| **ENG-08** | `[ ]` | CUDA Memory Helpers, Weight Upload & Activation Arena | M1b | P0 | OPS | FR-08, NFR-03, NFR-04 | ENG-07 |
+| **ENG-08** | `[x]` | CUDA Memory Helpers, Weight Upload & Activation Arena | M1b | P0 | OPS | FR-08, NFR-03, NFR-04 | ENG-07 |
 | **ENG-09** | `[ ]` | Naive CUDA FP32 Transformer Kernels & Per-Op Tests | M1b | P0 | OPS | FR-08, NFR-01, NFR-03 | ENG-08 |
 | **ENG-10** | `[ ]` | End-to-End GPU FP32 Forward Pass on `TinyLlama-1.1B` | M1b | P0 | MODEL | FR-09, NFR-01, NFR-03, NFR-09 | ENG-09 |
 | **ENG-11** | `[ ]` | Pre-Allocated Contiguous GPU KV Cache | M2 | P1 | KV | FR-10, NFR-04 | ENG-10 |
@@ -154,11 +154,11 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 
 ### ENG-08: CUDA Memory Helpers, Weight Upload & Activation Arena
 - **Priority:** P0 | **Area:** `OPS` | **PRD Refs:** `FR-08`, `NFR-03`, `NFR-04` | **Depends On:** `ENG-07`
-- **Files:** `src/ops/cuda/cuda_utils.cuh`, `src/ops/cuda/arena.hpp`, `src/ops/cuda/arena.cu`
+- **Files:** `src/ops/cuda/cuda_utils.cuh`, `src/ops/cuda/arena.hpp`, `src/ops/cuda/arena.cu`, `tests/test_cuda_arena.cu`
 - **Tasks:**
-  - [ ] Implement `CUDA_CHECK(...)` and `CUDA_CHECK_LAST()` error-checking macros and RAII device buffer wrapper.
-  - [ ] Implement GPU weight uploader moving FP32 model weights from `mmap` host tensors into contiguous device buffers.
-  - [ ] Implement a single pre-allocated GPU activation/scratchpad arena holding all intermediate forward buffers (`x`, `h`, `q`, `k`, `v`, `attn_scores`, `attn_out`, `gate`, `up`, `logits`) with 256-byte sub-buffer alignment.
+  - [x] Implement `CUDA_CHECK(...)` and `CUDA_CHECK_LAST()` error-checking macros and RAII device buffer wrapper.
+  - [x] Implement GPU weight uploader moving FP32 model weights from `mmap` host tensors into contiguous device buffers.
+  - [x] Implement a single pre-allocated GPU activation/scratchpad arena holding all intermediate forward buffers (`d_tokens`, `x`, `h`, `q`, `k`, `v`, `attn_scores`, `attn_out`, `proj_out`, `gate`, `up`, `logits`) with 256-byte sub-buffer alignment.
 - **Acceptance Criteria:**
   - Zero `cudaMalloc`/`cudaFree` calls during `forward()`.
   - Passes `compute-sanitizer --tool memcheck` with zero leaks on init/teardown.
