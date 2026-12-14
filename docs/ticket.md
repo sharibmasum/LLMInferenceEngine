@@ -26,7 +26,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 | **ENG-03** | `[x]` | PyTorch / HuggingFace Golden Reference Exporter | M0 | P0 | BENCH | FR-02 | ENG-02 |
 | **ENG-04** | `[x]` | Core Tensor Abstraction & `config.json` Parser | M1a | P0 | LOAD | FR-04 | ENG-01 |
 | **ENG-05** | `[x]` | Zero-Copy `.safetensors` `mmap` Weight Loader | M1a | P0 | LOAD | FR-05 | ENG-04 |
-| **ENG-06** | `[ ]` | CPU FP32 Reference Operators & Per-Op Parity Tests | M1a | P0 | OPS | FR-06, NFR-01 | ENG-03, ENG-04 |
+| **ENG-06** | `[x]` | CPU FP32 Reference Operators & Per-Op Parity Tests | M1a | P0 | OPS | FR-06, NFR-01 | ENG-03, ENG-04 |
 | **ENG-07** | `[ ]` | CPU FP32 Llama Forward Pass & `llm_forward` CLI | M1a | P0 | MODEL | FR-07, NFR-01, NFR-09 | ENG-05, ENG-06 |
 | **ENG-08** | `[ ]` | CUDA Memory Helpers, Weight Upload & Activation Arena | M1b | P0 | OPS | FR-08, NFR-03, NFR-04 | ENG-07 |
 | **ENG-09** | `[ ]` | Naive CUDA FP32 Transformer Kernels & Per-Op Tests | M1b | P0 | OPS | FR-08, NFR-01, NFR-03 | ENG-08 |
@@ -122,13 +122,13 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 - **Priority:** P0 | **Area:** `OPS` | **PRD Refs:** `FR-06`, `NFR-01` | **Depends On:** `ENG-03`, `ENG-04`
 - **Files:** `src/ops/cpu/ops.hpp`, `src/ops/cpu/embedding.cpp`, `src/ops/cpu/rmsnorm.cpp`, `src/ops/cpu/matmul.cpp`, `src/ops/cpu/rope.cpp`, `src/ops/cpu/attention.cpp`, `src/ops/cpu/swiglu.cpp`, `src/ops/cpu/residual.cpp`, `tests/test_cpu_ops.cpp`
 - **Tasks:**
-  - [ ] Implement CPU FP32 `embedding_lookup` (`[T]` → `[T, d]`).
-  - [ ] Implement CPU FP32 `rmsnorm` with `rms_norm_eps` and FP32 variance accumulation.
-  - [ ] Implement CPU FP32 `matmul` (`Y = X @ W^T`, `X: [T, in]`, `W: [out, in]`, `Y: [T, out]`).
-  - [ ] Implement CPU FP32 `rope` using **HuggingFace half-split convention** (`(x[i], x[i + head_dim / 2])`) with configurable `rope_theta` and starting position `pos`.
-  - [ ] Implement CPU FP32 `causal_gqa_attention` (`kv_head = q_head / (n_heads / n_kv_heads)`, `1/sqrt(head_dim)` scaling, `-inf` causal mask, numerically stable softmax).
-  - [ ] Implement CPU FP32 `swiglu` (`silu(gate) * up`) and `residual_add` (`out = x + y`).
-  - [ ] Write isolated GoogleTest unit tests (`tests/test_cpu_ops.cpp`) comparing every single op (especially half-split RoPE and GQA head mapping) against PyTorch reference vectors.
+  - [x] Implement CPU FP32 `embedding_lookup` (`[T]` → `[T, d]`).
+  - [x] Implement CPU FP32 `rmsnorm` with `rms_norm_eps` and FP32 variance accumulation.
+  - [x] Implement CPU FP32 `matmul` (`Y = X @ W^T`, `X: [T, in]`, `W: [out, in]`, `Y: [T, out]`).
+  - [x] Implement CPU FP32 `rope` using **HuggingFace half-split convention** (`(x[i], x[i + head_dim / 2])`) with configurable `rope_theta` and starting position `pos`.
+  - [x] Implement CPU FP32 `causal_gqa_attention` (`kv_head = q_head / (n_heads / n_kv_heads)`, `1/sqrt(head_dim)` scaling, `-inf` causal mask, numerically stable softmax).
+  - [x] Implement CPU FP32 `swiglu` (`silu(gate) * up`) and `residual_add` (`out = x + y`).
+  - [x] Write isolated GoogleTest unit tests (`tests/test_cpu_ops.cpp`) comparing every single op (especially half-split RoPE and GQA head mapping) against PyTorch reference vectors.
 - **Acceptance Criteria:**
   - Every individual CPU op matches PyTorch FP32 within `<= 1e-5` max abs error in CI.
 
