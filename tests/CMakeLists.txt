@@ -41,3 +41,15 @@ target_link_libraries(test_cpu_ops PRIVATE
   GTest::gtest_main
 )
 gtest_discover_tests(test_cpu_ops)
+
+add_executable(test_forward_cpu
+  test_forward_cpu.cpp
+)
+target_link_libraries(test_forward_cpu PRIVATE
+  llm_model
+  GTest::gtest_main
+)
+target_compile_definitions(test_forward_cpu PRIVATE
+  LLM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+gtest_discover_tests(test_forward_cpu)
