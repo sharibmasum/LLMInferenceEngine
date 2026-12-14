@@ -20,7 +20,7 @@ This is my living engineering reference for the inference engine. I update it in
 | :--- | :--- | :---: | :---: |
 | Individual CPU FP32 ops | PyTorch FP32 | `<= 1e-5` | Verified (`ENG-06`) |
 | Full CPU FP32 forward pass | PyTorch FP32 | `<= 1e-4` | Verified on tiny fixture (`7.15e-7`, `ENG-07`) |
-| Full GPU FP32 forward pass | PyTorch FP32 | `<= 1e-3` | Pending (`ENG-10`) |
+| Full GPU FP32 forward pass | PyTorch FP32 | `<= 1e-3` | Verified on T4 (`TinyLlama-1.1B`: `3.71e-5`, cos `1.00000000`, `ENG-10`) |
 | KV-cached greedy decode (128 tok) | Phase 1 uncached | 100% token-identical | Pending (`ENG-12`) |
 | GPU FP16 forward pass | Engine FP32 | `<= 5e-3` | Pending (`ENG-16`) |
 | GPU INT8 (`.q8`) GEMV | Exact dequant FP32 | `<= 1e-4` + WikiText-2 PPL | Pending (`ENG-21`/`22`) |
@@ -36,7 +36,7 @@ This is my living engineering reference for the inference engine. I update it in
   - `GpuLlamaWeights::upload_from_safetensors` packs all FP32 Llama weights into a single 256-byte-aligned `cudaMalloc` slab (converting F16/BF16 weights per tensor through a single host staging buffer, releasing host `mmap` after upload, and aliasing tied `lm_head`).
   - `GpuActivationArena` pre-allocates one 256-byte-aligned contiguous device buffer holding `d_tokens [T]`, `x [T, H]`, `h [T, H]`, `q [T, H]`, `k [T, KV]`, `v [T, KV]`, `attn_scores [T, n_heads, T]`, `attn_out [T, H]`, `proj_out [T, H]`, `gate [T, I]`, `up [T, I]`, and `logits [T, V]`—zero `cudaMalloc` calls during `forward_cuda()`.
   - **Naive Phase 1b kernel launches:** `embedding_lookup` (1D, `256` threads/block), `rmsnorm` (`seq_len` blocks × `256` threads, FP64 shared reduction), `matmul` (`16×16` 2D blocks), `rope` (1D over `T × heads × head_dim/2`, `256` threads/block, FP64 `inv_freq`), `causal_gqa_attention` (`dim3(n_heads, q_len)` × `128` threads, FP64 softmax sum reduction), `swiglu` & `residual_add` (1D, `256` threads/block).
-  - Run `./scripts/verify_phase1b_gpu.sh --model models/tinyllama` on Tesla T4 to verify `ctest`, `compute-sanitizer` (`memcheck` + `racecheck`), and full `TinyLlama-1.1B` logit parity.
+  - **Verified on NVIDIA Tesla T4 (driver `580.82.07`, `sm_75`):** `38/38` CTest cases pass; `compute-sanitizer` reports `0` leaks, `0` errors, and `0` racecheck hazards across `test_cuda_arena`, `test_cuda_ops`, and `test_forward_cuda`. Full 22-layer `TinyLlama-1.1B-Chat-v1.0` (`"The capital of France is"`, `seq_len=6`) achieves `max_abs_err = 3.71e-5`, `mean_abs_err = 6.50e-6`, `RMSE = 8.18e-6`, cosine similarity `1.00000000`, exact top-5 logit match (`[3681, 5982, 29901, 278, 29973]`), `4196.35 MiB` GPU weights, `4.59 MiB` GPU arena, `264.41 ms` naive FP32 forward pass, and coherent 16-token greedy generation (`" Paris.\n\n2. B. The capital of Germany is Berlin.\n"`).
 
 ---
 

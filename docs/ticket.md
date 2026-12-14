@@ -30,7 +30,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 | **ENG-07** | `[x]` | CPU FP32 Llama Forward Pass & `llm_forward` CLI | M1a | P0 | MODEL | FR-07, NFR-01, NFR-09 | ENG-05, ENG-06 |
 | **ENG-08** | `[x]` | CUDA Memory Helpers, Weight Upload & Activation Arena | M1b | P0 | OPS | FR-08, NFR-03, NFR-04 | ENG-07 |
 | **ENG-09** | `[x]` | Naive CUDA FP32 Transformer Kernels & Per-Op Tests | M1b | P0 | OPS | FR-08, NFR-01, NFR-03 | ENG-08 |
-| **ENG-10** | `[~]` | End-to-End GPU FP32 Forward Pass on `TinyLlama-1.1B` | M1b | P0 | MODEL | FR-09, NFR-01, NFR-03, NFR-09 | ENG-09 |
+| **ENG-10** | `[x]` | End-to-End GPU FP32 Forward Pass on `TinyLlama-1.1B` | M1b | P0 | MODEL | FR-09, NFR-01, NFR-03, NFR-09 | ENG-09 |
 | **ENG-11** | `[ ]` | Pre-Allocated Contiguous GPU KV Cache | M2 | P1 | KV | FR-10, NFR-04 | ENG-10 |
 | **ENG-12** | `[ ]` | Prefill/Decode Split & Cached Attention Parity Test | M2 | P1 | KV | FR-11, FR-12, NFR-03 | ENG-11 |
 | **ENG-13** | `[ ]` | Standalone C++ BPE Tokenizer & Detokenizer | M2 | P1 | TOK | FR-13, NFR-02 | ENG-01 |
@@ -169,7 +169,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 - **Tasks:**
   - [x] Implement clean, readable naive FP32 CUDA kernels for: `embedding`, `rmsnorm`, `matmul`, `rope` (HF half-split), `causal_gqa_attention` (with numerically stable softmax), `swiglu`, and `residual_add`.
   - [x] Add `tests/test_cuda_ops.cu` (built when `ENABLE_CUDA=ON`) comparing every CUDA kernel directly against its CPU FP32 reference across varied shapes (including GQA `n_heads=32, n_kv_heads=4` and odd sequence lengths).
-  - [ ] Run `compute-sanitizer --tool memcheck` and `--tool racecheck` on `test_cuda_ops` on Tesla T4.
+  - [x] Run `compute-sanitizer --tool memcheck` and `--tool racecheck` on `test_cuda_ops` on Tesla T4.
 - **Acceptance Criteria:**
   - Every naive CUDA FP32 op matches CPU FP32 within `<= 1e-5` max abs error.
   - Zero errors reported by `memcheck` and `racecheck`.
@@ -180,8 +180,8 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 - **Tasks:**
   - [x] Wire `--backend cuda` into `LlamaModel::forward` and `llm_forward` CLI (including optional layer dump sync for debugging).
   - [x] Add `tests/test_forward_cuda.cu` and `scripts/verify_phase1b_gpu.sh` for automated `ctest`, `compute-sanitizer` (`memcheck` + `racecheck`), and `TinyLlama-1.1B` parity checks.
-  - [ ] Run `./scripts/verify_phase1b_gpu.sh --model models/tinyllama` on Tesla T4 to confirm `compute-sanitizer`, `TinyLlama-1.1B` PyTorch logit parity (`<= 1e-3`), and 16-token greedy generation.
-  - [x] Document GPU arena layout and Phase 1b launch configurations in `docs/engine.md` (append measured T4 accuracy numbers after remote GPU run).
+  - [x] Run `./scripts/verify_phase1b_gpu.sh --model models/tinyllama` on Tesla T4 to confirm `compute-sanitizer` (`0` errors / `0` leaks / `0` races), `TinyLlama-1.1B` PyTorch logit parity (`max_abs_err = 3.71e-5 <= 1e-3`, cos `1.00000000`), and coherent 16-token greedy generation.
+  - [x] Document GPU arena layout, Phase 1b launch configurations, and measured Tesla T4 accuracy numbers in `docs/engine.md`.
 - **Acceptance Criteria:**
   - `TinyLlama-1.1B` GPU FP32 logits match PyTorch within `<= 1e-3` max abs error with 100% top-1 token agreement across validation prompts.
   - Zero `compute-sanitizer` errors; coherent 16-token greedy generation confirmed.
