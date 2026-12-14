@@ -100,10 +100,13 @@ TEST(CudaOpsTest, MatMulMatchesCpuOddAndDecodeShapes) {
     int M;
     int N;
     int K;
+    float tol;
   };
+  // GPU compiles dot products with FMA (fma.rn.f32), while x86 CPU without
+  // -mfma uses separate mul+add; allow 1e-4 drift across K=2048 accumulations.
   const std::vector<Shape> shapes = {
-      {7, 131, 67},    // odd non-multiple-of-16 dimensions
-      {1, 256, 2048},  // T=1 TinyLlama KV projection shape
+      {7, 131, 67, kParityTol},  // odd non-multiple-of-16 dimensions
+      {1, 256, 2048, 1e-4f},     // T=1 TinyLlama KV projection shape
   };
 
   for (const auto& s : shapes) {
@@ -123,7 +126,7 @@ TEST(CudaOpsTest, MatMulMatchesCpuOddAndDecodeShapes) {
 
     std::vector<float> gpu_y(cpu_y.size(), 0.0f);
     d_y.copy_to_host(gpu_y.data(), d_y.nbytes());
-    expect_parity(gpu_y, cpu_y);
+    expect_parity(gpu_y, cpu_y, s.tol);
   }
 }
 
