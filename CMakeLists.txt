@@ -95,6 +95,24 @@ add_library(llm_ops_cpu STATIC
 target_link_libraries(llm_ops_cpu PUBLIC llm_project_options)
 
 # ------------------------------------------------------------------------------
+# Transformer Model & CLI Binaries
+# ------------------------------------------------------------------------------
+add_library(llm_model STATIC
+  src/model/llama.cpp
+)
+target_link_libraries(llm_model PUBLIC
+  llm_core
+  llm_ops_cpu
+)
+
+add_executable(llm_forward
+  src/cli/llm_forward.cpp
+)
+target_link_libraries(llm_forward PRIVATE
+  llm_model
+)
+
+# ------------------------------------------------------------------------------
 # Testing (GoogleTest v1.14.0)
 # ------------------------------------------------------------------------------
 if(LLM_BUILD_TESTS)

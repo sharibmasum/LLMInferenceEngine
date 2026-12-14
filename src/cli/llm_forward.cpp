@@ -1,0 +1,235 @@
+#include "model/llama.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <iostream>
+#include <numeric>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace {
+
+void print_usage(const char* prog) {
+  std::cerr
+      << "Usage: " << prog << " --model <dir> (--tokens <id,...> | --tokens-file <bin>)\n"
+      << "Options:\n"
+      << "  --model <dir>         Directory containing config.json and model.safetensors\n"
+      << "  --backend <cpu|cuda>  Execution backend (default: cpu)\n"
+      << "  --tokens <id,...>     Comma-separated input token IDs\n"
+      << "  --tokens-file <bin>   Little-endian int32 binary file of input token IDs\n"
+      << "  --dump-logits <bin>   Write output FP32 logits binary\n"
+      << "  --dump-layers <dir>   Write per-layer FP32 activation dumps\n"
+      << "  --last-only           Compute/dump only the final position logits [vocab_size]\n"
+      << "  --greedy-steps <N>    Run N naive uncached greedy decode steps after forward\n"
+      << "  --max-seq-len <N>     Override activation arena max sequence length\n"
+      << "  -h, --help            Show this help message\n";
+}
+
+std::vector<std::int32_t> parse_tokens_csv(const std::string& raw) {
+  std::vector<std::int32_t> ids;
+  std::stringstream ss(raw);
+  std::string item;
+  while (std::getline(ss, item, ',')) {
+    if (!item.empty()) {
+      ids.push_back(static_cast<std::int32_t>(std::stoi(item)));
+    }
+  }
+  if (ids.empty()) {
+    throw std::invalid_argument("--tokens must contain at least one integer token ID");
+  }
+  return ids;
+}
+
+std::vector<std::int32_t> read_tokens_bin(const std::string& path) {
+  std::ifstream ifs(path, std::ios::binary | std::ios::ate);
+  if (!ifs.is_open()) {
+    throw std::runtime_error("Failed to open tokens file: " + path);
+  }
+  const std::streamsize bytes = ifs.tellg();
+  if (bytes <= 0 || (bytes % static_cast<std::streamsize>(sizeof(std::int32_t))) != 0) {
+    throw std::runtime_error("Invalid int32 tokens file size: " + path);
+  }
+  ifs.seekg(0, std::ios::beg);
+  std::vector<std::int32_t> ids(static_cast<std::size_t>(bytes) / sizeof(std::int32_t));
+  ifs.read(reinterpret_cast<char*>(ids.data()), bytes);
+  return ids;
+}
+
+void write_logits_bin(const std::string& path, const float* data, std::size_t count) {
+  const std::filesystem::path out_path(path);
+  if (out_path.has_parent_path()) {
+    std::filesystem::create_directories(out_path.parent_path());
+  }
+  std::ofstream ofs(out_path, std::ios::binary);
+  if (!ofs.is_open()) {
+    throw std::runtime_error("Failed to open logits output file: " + path);
+  }
+  ofs.write(reinterpret_cast<const char*>(data),
+            static_cast<std::streamsize>(count * sizeof(float)));
+  if (!ofs.good()) {
+    throw std::runtime_error("Failed while writing logits output file: " + path);
+  }
+}
+
+std::vector<std::int32_t> topk_ids(const float* logits, int vocab_size, int k) {
+  const int count = std::min(k, vocab_size);
+  std::vector<std::int32_t> idx(static_cast<std::size_t>(vocab_size));
+  std::iota(idx.begin(), idx.end(), 0);
+  std::partial_sort(idx.begin(),
+                    idx.begin() + count,
+                    idx.end(),
+                    [logits](std::int32_t a, std::int32_t b) {
+                      return logits[a] > logits[b];
+                    });
+  idx.resize(static_cast<std::size_t>(count));
+  return idx;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  try {
+    std::string model_dir;
+    std::string backend = "cpu";
+    std::string tokens_csv;
+    std::string tokens_file;
+    std::string dump_logits_path;
+    std::string dump_layers_dir;
+    bool last_only = false;
+    int greedy_steps = 0;
+    int max_seq_len = 0;
+
+    for (int i = 1; i < argc; ++i) {
+      const std::string arg = argv[i];
+      auto require_val = [&](const std::string& flag) -> std::string {
+        if (i + 1 >= argc) {
+          throw std::invalid_argument("Missing value for " + flag);
+        }
+        return argv[++i];
+      };
+
+      if (arg == "-h" || arg == "--help") {
+        print_usage(argv[0]);
+        return 0;
+      } else if (arg == "--model") {
+        model_dir = require_val(arg);
+      } else if (arg == "--backend") {
+        backend = require_val(arg);
+      } else if (arg == "--tokens") {
+        tokens_csv = require_val(arg);
+      } else if (arg == "--tokens-file") {
+        tokens_file = require_val(arg);
+      } else if (arg == "--dump-logits") {
+        dump_logits_path = require_val(arg);
+      } else if (arg == "--dump-layers") {
+        dump_layers_dir = require_val(arg);
+      } else if (arg == "--last-only") {
+        last_only = true;
+      } else if (arg == "--greedy-steps") {
+        greedy_steps = std::stoi(require_val(arg));
+      } else if (arg == "--max-seq-len") {
+        max_seq_len = std::stoi(require_val(arg));
+      } else {
+        throw std::invalid_argument("Unknown argument: " + arg);
+      }
+    }
+
+    if (model_dir.empty()) {
+      print_usage(argv[0]);
+      return 1;
+    }
+    if (backend != "cpu") {
+      throw std::runtime_error("Backend '" + backend +
+                               "' is not yet implemented (CPU only in Phase 1a)");
+    }
+    if (tokens_csv.empty() == tokens_file.empty()) {
+      throw std::invalid_argument("Specify exactly one of --tokens or --tokens-file");
+    }
+
+    std::vector<std::int32_t> tokens =
+        !tokens_csv.empty() ? parse_tokens_csv(tokens_csv) : read_tokens_bin(tokens_file);
+
+    const int needed_seq = static_cast<int>(tokens.size()) + std::max(0, greedy_steps);
+    const int requested_max_seq = (max_seq_len > 0) ? max_seq_len : needed_seq;
+
+    const auto t0 = std::chrono::steady_clock::now();
+    llm::LlamaModel model = llm::LlamaModel::load(model_dir, requested_max_seq);
+    const auto t1 = std::chrono::steady_clock::now();
+
+    llm::ForwardOptions opts;
+    opts.last_token_only = last_only;
+    opts.dump_layers_dir = dump_layers_dir;
+
+    const float* logits = model.forward_cpu(tokens, opts);
+    const auto t2 = std::chrono::steady_clock::now();
+
+    const int V = model.config().vocab_size;
+    const std::size_t out_count =
+        last_only ? static_cast<std::size_t>(V)
+                  : tokens.size() * static_cast<std::size_t>(V);
+    if (!dump_logits_path.empty()) {
+      write_logits_bin(dump_logits_path, logits, out_count);
+    }
+
+    const float* last_logits =
+        last_only ? logits : logits + (tokens.size() - 1) * static_cast<std::size_t>(V);
+    const auto top5 = topk_ids(last_logits, V, 5);
+
+    const double load_ms =
+        std::chrono::duration<double, std::milli>(t1 - t0).count();
+    const double fwd_ms =
+        std::chrono::duration<double, std::milli>(t2 - t1).count();
+
+    std::cout << std::fixed << std::setprecision(2);
+    std::cout << "Backend:     " << backend << "\n";
+    std::cout << "Seq len:     " << tokens.size() << "\n";
+    std::cout << "Vocab size:  " << V << "\n";
+    std::cout << "Load time:   " << load_ms << " ms\n";
+    std::cout << "Forward:     " << fwd_ms << " ms\n";
+    std::cout << "Top-5 IDs:   [";
+    for (std::size_t i = 0; i < top5.size(); ++i) {
+      if (i > 0) {
+        std::cout << ", ";
+      }
+      std::cout << top5[i] << " (" << std::setprecision(4) << last_logits[top5[i]] << ")";
+    }
+    std::cout << "]\n";
+
+    if (greedy_steps > 0) {
+      std::vector<std::int32_t> seq = tokens;
+      std::vector<std::int32_t> generated;
+      generated.reserve(static_cast<std::size_t>(greedy_steps));
+      generated.push_back(top5[0]);
+      seq.push_back(top5[0]);
+
+      llm::ForwardOptions step_opts;
+      step_opts.last_token_only = true;
+      for (int step = 1; step < greedy_steps; ++step) {
+        const float* step_logits = model.forward_cpu(seq, step_opts);
+        const std::int32_t next_id = topk_ids(step_logits, V, 1)[0];
+        generated.push_back(next_id);
+        seq.push_back(next_id);
+      }
+
+      std::cout << "Greedy (" << greedy_steps << "): [";
+      for (std::size_t i = 0; i < generated.size(); ++i) {
+        if (i > 0) {
+          std::cout << ", ";
+        }
+        std::cout << generated[i];
+      }
+      std::cout << "]\n";
+    }
+
+    return 0;
+  } catch (const std::exception& e) {
+    std::cerr << "Error: " << e.what() << "\n";
+    return 1;
+  }
+}

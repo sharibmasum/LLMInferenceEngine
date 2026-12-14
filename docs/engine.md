@@ -19,7 +19,7 @@ This is my living engineering reference for the inference engine. I update it in
 | Stage | Reference | Max Abs Error Gate | Status |
 | :--- | :--- | :---: | :---: |
 | Individual CPU FP32 ops | PyTorch FP32 | `<= 1e-5` | Verified (`ENG-06`) |
-| Full CPU FP32 forward pass | PyTorch FP32 | `<= 1e-4` | Pending (`ENG-07`) |
+| Full CPU FP32 forward pass | PyTorch FP32 | `<= 1e-4` | Verified on tiny fixture (`7.15e-7`, `ENG-07`) |
 | Full GPU FP32 forward pass | PyTorch FP32 | `<= 1e-3` | Pending (`ENG-10`) |
 | KV-cached greedy decode (128 tok) | Phase 1 uncached | 100% token-identical | Pending (`ENG-12`) |
 | GPU FP16 forward pass | Engine FP32 | `<= 5e-3` | Pending (`ENG-16`) |
@@ -31,7 +31,8 @@ This is my living engineering reference for the inference engine. I update it in
 
 - **Core abstractions (`ENG-04`):** `TensorView` provides a non-owning view (`data`, `shape`, `strides`, `DType`, `Device`, `read_only`) over either `mmap` host weights or mutable activation arenas; `Tensor` owns contiguous CPU byte buffers. A zero-dependency RFC 8259 recursive-descent JSON parser (`src/core/json.hpp/.cpp`) preserves exact `int64_t` offsets for multi-GB checkpoints.
 - **Weight loader (`ENG-05`):** `SafetensorsFile` (`src/core/safetensors.hpp/.cpp`) memory-maps `.safetensors` files read-only via POSIX `mmap` (closing the FD immediately after mapping), validates header lengths and tensor byte ranges against `numel(shape) * dtype_size(dtype)`, exposes zero-copy read-only `TensorView`s for all Llama weights (`LlamaWeightViews`, handling `tie_word_embeddings`), and converts `F16`/`BF16` tensors to contiguous `F32` on load using `std::memcpy`-safe unaligned reads.
-- *Activation arena sub-buffer offsets, 256-byte alignment rules, and CUDA launch configurations will be added as `ENG-07`–`ENG-10` land.*
+- **CPU activation arena (`ENG-07`):** `CpuActivationArena` (`src/model/llama.hpp/.cpp`) allocates a single flat `std::vector<float>` partitioned into 64-byte-aligned (`16`-float) slices: `x [T, H]`, `h [T, H]`, `q [T, H]`, `k [T, KV]`, `v [T, KV]`, `attn_out [T, H]`, `proj_out [T, H]`, `gate [T, I]`, `up [T, I]`, `scores [T]`, and `logits [T, V]`. Zero dynamic allocations occur during `LlamaModel::forward_cpu()`. Aligned `F32` weights alias directly into the `mmap` region; `F16`/`BF16` or unaligned weights materialize once into FP32 during `LlamaModel::load()`.
+- *GPU activation arena sub-buffer offsets, 256-byte alignment rules, and CUDA launch configurations will be added as Phase 1b (`ENG-08`–`ENG-10`) lands.*
 
 ---
 
