@@ -2,6 +2,10 @@
 
 #include "ops/cpu/ops.hpp"
 
+#if LLM_CUDA_ENABLED
+#include "ops/cuda/ops.cuh"
+#endif
+
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -37,6 +41,18 @@ void write_f32_dump(const std::string& dir,
                              full_path.string());
   }
 }
+
+#if LLM_CUDA_ENABLED
+void dump_gpu_buffer(const ops::cuda::GpuActivationArena& arena,
+                     const std::string& dir,
+                     const std::string& filename,
+                     const float* d_src,
+                     std::size_t count) {
+  std::vector<float> host_buf(count);
+  arena.copy_to_host(d_src, host_buf.data(), count);
+  write_f32_dump(dir, filename, host_buf.data(), count);
+}
+#endif
 
 }  // namespace
 
@@ -82,6 +98,33 @@ void CpuActivationArena::allocate(const ModelConfig& cfg, int max_seq) {
   logits = base + off_logits;
 }
 
+int LlamaModel::max_seq_len() const {
+#if LLM_CUDA_ENABLED
+  if (backend_ == Backend::CUDA) {
+    return gpu_arena_.max_seq_len();
+  }
+#endif
+  return arena_.max_seq_len;
+}
+
+std::size_t LlamaModel::arena_bytes() const {
+#if LLM_CUDA_ENABLED
+  if (backend_ == Backend::CUDA) {
+    return gpu_arena_.total_bytes();
+  }
+#endif
+  return arena_.total_bytes();
+}
+
+std::size_t LlamaModel::gpu_weight_bytes() const {
+#if LLM_CUDA_ENABLED
+  if (backend_ == Backend::CUDA) {
+    return gpu_weights_.total_bytes();
+  }
+#endif
+  return 0;
+}
+
 const float* LlamaModel::resolve_f32_weight(const std::string& name) {
   const TensorView view = safetensors_.tensor_view(name);
   const auto addr = reinterpret_cast<std::uintptr_t>(view.data());
@@ -92,16 +135,40 @@ const float* LlamaModel::resolve_f32_weight(const std::string& name) {
   return converted_weights_.back().data_as<float>();
 }
 
-LlamaModel LlamaModel::load(const std::string& model_dir, int max_seq_len) {
+LlamaModel LlamaModel::load(const std::string& model_dir,
+                            int max_seq_len,
+                            Backend backend) {
   const std::filesystem::path dir(model_dir);
   const std::filesystem::path config_path = dir / "config.json";
   const std::filesystem::path weights_path = dir / "model.safetensors";
 
   LlamaModel model;
+  model.backend_ = backend;
   model.config_ = ModelConfig::from_file(config_path.string());
   model.safetensors_ = SafetensorsFile::open(weights_path.string());
 
-  // Validate full Llama tensor inventory and shapes upfront.
+  const int effective_max_seq =
+      (max_seq_len > 0) ? max_seq_len : model.config_.max_position_embeddings;
+
+  if (backend == Backend::CUDA) {
+#if LLM_CUDA_ENABLED
+    model.gpu_weights_ = ops::cuda::GpuLlamaWeights::upload_from_safetensors(
+        model.config_, model.safetensors_);
+    model.gpu_arena_.allocate(model.config_, effective_max_seq);
+    model.host_logits_.assign(
+        static_cast<std::size_t>(effective_max_seq) *
+            static_cast<std::size_t>(model.config_.vocab_size),
+        0.0f);
+    // Release host mmap once all weights reside on the GPU.
+    model.safetensors_ = SafetensorsFile{};
+    return model;
+#else
+    throw std::runtime_error(
+        "CUDA backend is disabled; rebuild with -DENABLE_CUDA=ON");
+#endif
+  }
+
+  // CPU backend path: validate full Llama tensor inventory and resolve FP32 pointers.
   (void)model.safetensors_.extract_llama_weights(model.config_);
 
   const int n_layers = model.config_.num_hidden_layers;
@@ -131,15 +198,23 @@ LlamaModel LlamaModel::load(const std::string& model_dir, int max_seq_len) {
     model.lm_head_ = model.embed_tokens_;
   }
 
-  const int effective_max_seq =
-      (max_seq_len > 0) ? max_seq_len : model.config_.max_position_embeddings;
   model.arena_.allocate(model.config_, effective_max_seq);
-
   return model;
+}
+
+const float* LlamaModel::forward(const std::vector<std::int32_t>& tokens,
+                                 const ForwardOptions& opts) {
+  if (backend_ == Backend::CUDA) {
+    return forward_cuda(tokens, opts);
+  }
+  return forward_cpu(tokens, opts);
 }
 
 const float* LlamaModel::forward_cpu(const std::vector<std::int32_t>& tokens,
                                      const ForwardOptions& opts) {
+  if (backend_ != Backend::CPU) {
+    throw std::logic_error("LlamaModel was loaded for CUDA, not CPU");
+  }
   if (tokens.empty()) {
     throw std::invalid_argument("LlamaModel::forward_cpu: tokens must not be empty");
   }
@@ -235,6 +310,141 @@ const float* LlamaModel::forward_cpu(const std::vector<std::int32_t>& tokens,
     ops::cpu::matmul(arena_.h, lm_head_, arena_.logits, T, V, H);
   }
   return arena_.logits;
+}
+
+const float* LlamaModel::forward_cuda(const std::vector<std::int32_t>& tokens,
+                                      const ForwardOptions& opts) {
+#if LLM_CUDA_ENABLED
+  if (backend_ != Backend::CUDA) {
+    throw std::logic_error("LlamaModel was loaded for CPU, not CUDA");
+  }
+  if (tokens.empty()) {
+    throw std::invalid_argument("LlamaModel::forward_cuda: tokens must not be empty");
+  }
+  const int T = static_cast<int>(tokens.size());
+  if (T > gpu_arena_.max_seq_len()) {
+    throw std::invalid_argument("LlamaModel::forward_cuda: sequence length " +
+                                std::to_string(T) + " exceeds max_seq_len " +
+                                std::to_string(gpu_arena_.max_seq_len()));
+  }
+
+  const int V = config_.vocab_size;
+  for (std::int32_t id : tokens) {
+    if (id < 0 || id >= V) {
+      throw std::out_of_range("LlamaModel::forward_cuda: token ID " +
+                              std::to_string(id) + " out of range [0, " +
+                              std::to_string(V) + ")");
+    }
+  }
+
+  const int H = config_.hidden_size;
+  const int I = config_.intermediate_size;
+  const int n_heads = config_.num_attention_heads;
+  const int n_kv_heads = config_.num_key_value_heads;
+  const int head_dim = config_.head_dim();
+  const int kv_dim = config_.kv_dim();
+  const std::size_t th = static_cast<std::size_t>(T) * static_cast<std::size_t>(H);
+  const std::size_t ti = static_cast<std::size_t>(T) * static_cast<std::size_t>(I);
+  const bool dump = !opts.dump_layers_dir.empty();
+
+  gpu_arena_.upload_tokens(tokens.data(), T);
+
+  // 1. Token embeddings: [T] -> [T, H]
+  ops::cuda::embedding_lookup(
+      gpu_arena_.d_tokens, gpu_weights_.embed_tokens, gpu_arena_.x, T, V, H);
+  if (dump) {
+    dump_gpu_buffer(gpu_arena_, opts.dump_layers_dir, "embed.bin", gpu_arena_.x, th);
+  }
+
+  // 2. Transformer blocks
+  for (int layer = 0; layer < config_.num_hidden_layers; ++layer) {
+    const auto& lw = gpu_weights_.layers[static_cast<std::size_t>(layer)];
+
+    // Attention sub-block
+    ops::cuda::rmsnorm(
+        gpu_arena_.x, lw.input_layernorm, gpu_arena_.h, T, H, config_.rms_norm_eps);
+    ops::cuda::matmul(gpu_arena_.h, lw.q_proj, gpu_arena_.q, T, H, H);
+    ops::cuda::matmul(gpu_arena_.h, lw.k_proj, gpu_arena_.k, T, kv_dim, H);
+    ops::cuda::matmul(gpu_arena_.h, lw.v_proj, gpu_arena_.v, T, kv_dim, H);
+    ops::cuda::rope(gpu_arena_.q,
+                    gpu_arena_.k,
+                    T,
+                    n_heads,
+                    n_kv_heads,
+                    head_dim,
+                    /*pos_offset=*/0,
+                    config_.rope_theta);
+    ops::cuda::causal_gqa_attention(gpu_arena_.q,
+                                    gpu_arena_.k,
+                                    gpu_arena_.v,
+                                    gpu_arena_.attn_out,
+                                    gpu_arena_.attn_scores,
+                                    T,
+                                    T,
+                                    gpu_arena_.max_seq_len(),
+                                    n_heads,
+                                    n_kv_heads,
+                                    head_dim,
+                                    /*pos_offset=*/0);
+    ops::cuda::matmul(gpu_arena_.attn_out, lw.o_proj, gpu_arena_.proj_out, T, H, H);
+    ops::cuda::residual_add(gpu_arena_.x, gpu_arena_.proj_out, gpu_arena_.x, th);
+    if (dump) {
+      dump_gpu_buffer(gpu_arena_,
+                      opts.dump_layers_dir,
+                      "layer_" + std::to_string(layer) + "_post_attn.bin",
+                      gpu_arena_.x,
+                      th);
+    }
+
+    // SwiGLU FFN sub-block
+    ops::cuda::rmsnorm(gpu_arena_.x,
+                       lw.post_attention_layernorm,
+                       gpu_arena_.h,
+                       T,
+                       H,
+                       config_.rms_norm_eps);
+    ops::cuda::matmul(gpu_arena_.h, lw.gate_proj, gpu_arena_.gate, T, I, H);
+    ops::cuda::matmul(gpu_arena_.h, lw.up_proj, gpu_arena_.up, T, I, H);
+    ops::cuda::swiglu(gpu_arena_.gate, gpu_arena_.up, gpu_arena_.gate, ti);
+    ops::cuda::matmul(gpu_arena_.gate, lw.down_proj, gpu_arena_.proj_out, T, H, I);
+    ops::cuda::residual_add(gpu_arena_.x, gpu_arena_.proj_out, gpu_arena_.x, th);
+    if (dump) {
+      dump_gpu_buffer(gpu_arena_,
+                      opts.dump_layers_dir,
+                      "layer_" + std::to_string(layer) + "_out.bin",
+                      gpu_arena_.x,
+                      th);
+    }
+  }
+
+  // 3. Final RMSNorm
+  ops::cuda::rmsnorm(
+      gpu_arena_.x, gpu_weights_.final_norm, gpu_arena_.h, T, H, config_.rms_norm_eps);
+  if (dump) {
+    dump_gpu_buffer(
+        gpu_arena_, opts.dump_layers_dir, "final_norm.bin", gpu_arena_.h, th);
+  }
+
+  // 4. LM Head
+  std::size_t out_count = 0;
+  if (opts.last_token_only) {
+    const float* last_h =
+        gpu_arena_.h + static_cast<std::size_t>(T - 1) * static_cast<std::size_t>(H);
+    ops::cuda::matmul(last_h, gpu_weights_.lm_head, gpu_arena_.logits, 1, V, H);
+    out_count = static_cast<std::size_t>(V);
+  } else {
+    ops::cuda::matmul(gpu_arena_.h, gpu_weights_.lm_head, gpu_arena_.logits, T, V, H);
+    out_count = static_cast<std::size_t>(T) * static_cast<std::size_t>(V);
+  }
+
+  gpu_arena_.copy_to_host(gpu_arena_.logits, host_logits_.data(), out_count);
+  return host_logits_.data();
+#else
+  (void)tokens;
+  (void)opts;
+  throw std::runtime_error(
+      "CUDA backend is disabled; rebuild with -DENABLE_CUDA=ON");
+#endif
 }
 
 }  // namespace llm

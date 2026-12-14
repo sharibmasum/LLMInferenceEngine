@@ -30,7 +30,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 | **ENG-07** | `[x]` | CPU FP32 Llama Forward Pass & `llm_forward` CLI | M1a | P0 | MODEL | FR-07, NFR-01, NFR-09 | ENG-05, ENG-06 |
 | **ENG-08** | `[x]` | CUDA Memory Helpers, Weight Upload & Activation Arena | M1b | P0 | OPS | FR-08, NFR-03, NFR-04 | ENG-07 |
 | **ENG-09** | `[x]` | Naive CUDA FP32 Transformer Kernels & Per-Op Tests | M1b | P0 | OPS | FR-08, NFR-01, NFR-03 | ENG-08 |
-| **ENG-10** | `[ ]` | End-to-End GPU FP32 Forward Pass on `TinyLlama-1.1B` | M1b | P0 | MODEL | FR-09, NFR-01, NFR-03, NFR-09 | ENG-09 |
+| **ENG-10** | `[~]` | End-to-End GPU FP32 Forward Pass on `TinyLlama-1.1B` | M1b | P0 | MODEL | FR-09, NFR-01, NFR-03, NFR-09 | ENG-09 |
 | **ENG-11** | `[ ]` | Pre-Allocated Contiguous GPU KV Cache | M2 | P1 | KV | FR-10, NFR-04 | ENG-10 |
 | **ENG-12** | `[ ]` | Prefill/Decode Split & Cached Attention Parity Test | M2 | P1 | KV | FR-11, FR-12, NFR-03 | ENG-11 |
 | **ENG-13** | `[ ]` | Standalone C++ BPE Tokenizer & Detokenizer | M2 | P1 | TOK | FR-13, NFR-02 | ENG-01 |
@@ -176,13 +176,12 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 
 ### ENG-10: End-to-End GPU FP32 Forward Pass on `TinyLlama-1.1B`
 - **Priority:** P0 | **Area:** `MODEL` | **PRD Refs:** `FR-09`, `NFR-01`, `NFR-03`, `NFR-09` | **Depends On:** `ENG-09`
-- **Files:** `src/model/llama.cpp`, `src/cli/llm_forward.cpp`, `tests/test_forward_cuda.cu`, `docs/engine.md`
+- **Files:** `src/model/llama.hpp`, `src/model/llama.cpp`, `src/cli/llm_forward.cpp`, `tests/test_forward_cuda.cu`, `scripts/verify_phase1b_gpu.sh`, `docs/engine.md`
 - **Tasks:**
-  - [ ] Wire `--backend cuda` into `LlamaModel::forward` and `llm_forward` CLI (including optional layer dump sync for debugging).
-  - [ ] Verify end-to-end GPU FP32 forward pass on the tiny 2-layer fixture under `compute-sanitizer --tool memcheck` and `--tool racecheck`.
-  - [ ] Run `TinyLlama-1.1B` on Tesla T4 over validation prompts and compare `cuda_logits.bin` against PyTorch FP32 reference.
-  - [ ] Run a 16-token naive greedy loop (full prefix recomputation) to confirm coherent text generation.
-  - [ ] Update `docs/engine.md` with GPU arena layout, launch dimensions, and measured Phase 1b accuracy numbers.
+  - [x] Wire `--backend cuda` into `LlamaModel::forward` and `llm_forward` CLI (including optional layer dump sync for debugging).
+  - [x] Add `tests/test_forward_cuda.cu` and `scripts/verify_phase1b_gpu.sh` for automated `ctest`, `compute-sanitizer` (`memcheck` + `racecheck`), and `TinyLlama-1.1B` parity checks.
+  - [ ] Run `./scripts/verify_phase1b_gpu.sh --model models/tinyllama` on Tesla T4 to confirm `compute-sanitizer`, `TinyLlama-1.1B` PyTorch logit parity (`<= 1e-3`), and 16-token greedy generation.
+  - [x] Document GPU arena layout and Phase 1b launch configurations in `docs/engine.md` (append measured T4 accuracy numbers after remote GPU run).
 - **Acceptance Criteria:**
   - `TinyLlama-1.1B` GPU FP32 logits match PyTorch within `<= 1e-3` max abs error with 100% top-1 token agreement across validation prompts.
   - Zero `compute-sanitizer` errors; coherent 16-token greedy generation confirmed.

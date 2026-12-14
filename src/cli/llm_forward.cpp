@@ -144,10 +144,17 @@ int main(int argc, char** argv) {
       print_usage(argv[0]);
       return 1;
     }
-    if (backend != "cpu") {
-      throw std::runtime_error("Backend '" + backend +
-                               "' is not yet implemented (CPU only in Phase 1a)");
+
+    llm::Backend exec_backend = llm::Backend::CPU;
+    if (backend == "cpu") {
+      exec_backend = llm::Backend::CPU;
+    } else if (backend == "cuda") {
+      exec_backend = llm::Backend::CUDA;
+    } else {
+      throw std::invalid_argument("Unsupported backend '" + backend +
+                                  "' (expected 'cpu' or 'cuda')");
     }
+
     if (tokens_csv.empty() == tokens_file.empty()) {
       throw std::invalid_argument("Specify exactly one of --tokens or --tokens-file");
     }
@@ -159,14 +166,15 @@ int main(int argc, char** argv) {
     const int requested_max_seq = (max_seq_len > 0) ? max_seq_len : needed_seq;
 
     const auto t0 = std::chrono::steady_clock::now();
-    llm::LlamaModel model = llm::LlamaModel::load(model_dir, requested_max_seq);
+    llm::LlamaModel model =
+        llm::LlamaModel::load(model_dir, requested_max_seq, exec_backend);
     const auto t1 = std::chrono::steady_clock::now();
 
     llm::ForwardOptions opts;
     opts.last_token_only = last_only;
     opts.dump_layers_dir = dump_layers_dir;
 
-    const float* logits = model.forward_cpu(tokens, opts);
+    const float* logits = model.forward(tokens, opts);
     const auto t2 = std::chrono::steady_clock::now();
 
     const int V = model.config().vocab_size;
@@ -192,6 +200,14 @@ int main(int argc, char** argv) {
     std::cout << "Vocab size:  " << V << "\n";
     std::cout << "Load time:   " << load_ms << " ms\n";
     std::cout << "Forward:     " << fwd_ms << " ms\n";
+    if (exec_backend == llm::Backend::CUDA) {
+      const double weights_mb =
+          static_cast<double>(model.gpu_weight_bytes()) / (1024.0 * 1024.0);
+      const double arena_mb =
+          static_cast<double>(model.arena_bytes()) / (1024.0 * 1024.0);
+      std::cout << "GPU weights: " << weights_mb << " MiB\n";
+      std::cout << "GPU arena:   " << arena_mb << " MiB\n";
+    }
     std::cout << "Top-5 IDs:   [";
     for (std::size_t i = 0; i < top5.size(); ++i) {
       if (i > 0) {
@@ -211,7 +227,7 @@ int main(int argc, char** argv) {
       llm::ForwardOptions step_opts;
       step_opts.last_token_only = true;
       for (int step = 1; step < greedy_steps; ++step) {
-        const float* step_logits = model.forward_cpu(seq, step_opts);
+        const float* step_logits = model.forward(seq, step_opts);
         const std::int32_t next_id = topk_ids(step_logits, V, 1)[0];
         generated.push_back(next_id);
         seq.push_back(next_id);
