@@ -76,4 +76,16 @@ if(ENABLE_CUDA)
     GTest::gtest_main
   )
   gtest_discover_tests(test_cuda_ops)
+
+  add_executable(test_forward_cuda
+    test_forward_cuda.cu
+  )
+  target_link_libraries(test_forward_cuda PRIVATE
+    llm_model
+    GTest::gtest_main
+  )
+  target_compile_definitions(test_forward_cuda PRIVATE
+    LLM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  )
+  gtest_discover_tests(test_forward_cuda)
 endif()
