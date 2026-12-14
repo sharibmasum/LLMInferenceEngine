@@ -66,4 +66,14 @@ if(ENABLE_CUDA)
     LLM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
   )
   gtest_discover_tests(test_cuda_arena)
+
+  add_executable(test_cuda_ops
+    test_cuda_ops.cu
+  )
+  target_link_libraries(test_cuda_ops PRIVATE
+    llm_ops_cuda
+    llm_ops_cpu
+    GTest::gtest_main
+  )
+  gtest_discover_tests(test_cuda_ops)
 endif()
