@@ -32,3 +32,12 @@ target_compile_definitions(test_safetensors PRIVATE
   LLM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
 )
 gtest_discover_tests(test_safetensors)
+
+add_executable(test_cpu_ops
+  test_cpu_ops.cpp
+)
+target_link_libraries(test_cpu_ops PRIVATE
+  llm_ops_cpu
+  GTest::gtest_main
+)
+gtest_discover_tests(test_cpu_ops)
