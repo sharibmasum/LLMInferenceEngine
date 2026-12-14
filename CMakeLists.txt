@@ -124,6 +124,9 @@ target_link_libraries(llm_model PUBLIC
   llm_core
   llm_ops_cpu
 )
+if(ENABLE_CUDA)
+  target_link_libraries(llm_model PUBLIC llm_ops_cuda)
+endif()
 
 add_executable(llm_forward
   src/cli/llm_forward.cpp
