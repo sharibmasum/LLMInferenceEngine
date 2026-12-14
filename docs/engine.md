@@ -18,7 +18,7 @@ This is my living engineering reference for the inference engine. I update it in
 
 | Stage | Reference | Max Abs Error Gate | Status |
 | :--- | :--- | :---: | :---: |
-| Individual CPU FP32 ops | PyTorch FP32 | `<= 1e-5` | Pending (`ENG-06`) |
+| Individual CPU FP32 ops | PyTorch FP32 | `<= 1e-5` | Verified (`ENG-06`) |
 | Full CPU FP32 forward pass | PyTorch FP32 | `<= 1e-4` | Pending (`ENG-07`) |
 | Full GPU FP32 forward pass | PyTorch FP32 | `<= 1e-3` | Pending (`ENG-10`) |
 | KV-cached greedy decode (128 tok) | Phase 1 uncached | 100% token-identical | Pending (`ENG-12`) |
