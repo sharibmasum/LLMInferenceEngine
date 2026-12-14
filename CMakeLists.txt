@@ -81,6 +81,20 @@ add_library(llm_core STATIC
 target_link_libraries(llm_core PUBLIC llm_project_options)
 
 # ------------------------------------------------------------------------------
+# CPU FP32 Reference Operators
+# ------------------------------------------------------------------------------
+add_library(llm_ops_cpu STATIC
+  src/ops/cpu/embedding.cpp
+  src/ops/cpu/rmsnorm.cpp
+  src/ops/cpu/matmul.cpp
+  src/ops/cpu/rope.cpp
+  src/ops/cpu/attention.cpp
+  src/ops/cpu/swiglu.cpp
+  src/ops/cpu/residual.cpp
+)
+target_link_libraries(llm_ops_cpu PUBLIC llm_project_options)
+
+# ------------------------------------------------------------------------------
 # Testing (GoogleTest v1.14.0)
 # ------------------------------------------------------------------------------
 if(LLM_BUILD_TESTS)
