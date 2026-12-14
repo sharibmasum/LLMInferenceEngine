@@ -100,6 +100,13 @@ target_link_libraries(llm_ops_cpu PUBLIC llm_project_options)
 if(ENABLE_CUDA)
   add_library(llm_ops_cuda STATIC
     src/ops/cuda/arena.cu
+    src/ops/cuda/embedding.cu
+    src/ops/cuda/rmsnorm.cu
+    src/ops/cuda/matmul.cu
+    src/ops/cuda/rope.cu
+    src/ops/cuda/attention.cu
+    src/ops/cuda/swiglu.cu
+    src/ops/cuda/residual.cu
   )
   target_link_libraries(llm_ops_cuda PUBLIC
     llm_core
