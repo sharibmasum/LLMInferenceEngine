@@ -53,3 +53,17 @@ target_compile_definitions(test_forward_cpu PRIVATE
   LLM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
 )
 gtest_discover_tests(test_forward_cpu)
+
+if(ENABLE_CUDA)
+  add_executable(test_cuda_arena
+    test_cuda_arena.cu
+  )
+  target_link_libraries(test_cuda_arena PRIVATE
+    llm_ops_cuda
+    GTest::gtest_main
+  )
+  target_compile_definitions(test_cuda_arena PRIVATE
+    LLM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  )
+  gtest_discover_tests(test_cuda_arena)
+endif()
