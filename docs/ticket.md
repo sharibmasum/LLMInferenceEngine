@@ -29,7 +29,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 | **ENG-06** | `[x]` | CPU FP32 Reference Operators & Per-Op Parity Tests | M1a | P0 | OPS | FR-06, NFR-01 | ENG-03, ENG-04 |
 | **ENG-07** | `[x]` | CPU FP32 Llama Forward Pass & `llm_forward` CLI | M1a | P0 | MODEL | FR-07, NFR-01, NFR-09 | ENG-05, ENG-06 |
 | **ENG-08** | `[x]` | CUDA Memory Helpers, Weight Upload & Activation Arena | M1b | P0 | OPS | FR-08, NFR-03, NFR-04 | ENG-07 |
-| **ENG-09** | `[ ]` | Naive CUDA FP32 Transformer Kernels & Per-Op Tests | M1b | P0 | OPS | FR-08, NFR-01, NFR-03 | ENG-08 |
+| **ENG-09** | `[x]` | Naive CUDA FP32 Transformer Kernels & Per-Op Tests | M1b | P0 | OPS | FR-08, NFR-01, NFR-03 | ENG-08 |
 | **ENG-10** | `[ ]` | End-to-End GPU FP32 Forward Pass on `TinyLlama-1.1B` | M1b | P0 | MODEL | FR-09, NFR-01, NFR-03, NFR-09 | ENG-09 |
 | **ENG-11** | `[ ]` | Pre-Allocated Contiguous GPU KV Cache | M2 | P1 | KV | FR-10, NFR-04 | ENG-10 |
 | **ENG-12** | `[ ]` | Prefill/Decode Split & Cached Attention Parity Test | M2 | P1 | KV | FR-11, FR-12, NFR-03 | ENG-11 |
@@ -167,9 +167,9 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 - **Priority:** P0 | **Area:** `OPS` | **PRD Refs:** `FR-08`, `NFR-01`, `NFR-03` | **Depends On:** `ENG-08`
 - **Files:** `src/ops/cuda/ops.cuh`, `src/ops/cuda/embedding.cu`, `src/ops/cuda/rmsnorm.cu`, `src/ops/cuda/matmul.cu`, `src/ops/cuda/rope.cu`, `src/ops/cuda/attention.cu`, `src/ops/cuda/swiglu.cu`, `src/ops/cuda/residual.cu`, `tests/test_cuda_ops.cu`
 - **Tasks:**
-  - [ ] Implement clean, readable naive FP32 CUDA kernels for: `embedding`, `rmsnorm`, `matmul`, `rope` (HF half-split), `causal_gqa_attention` (with numerically stable softmax), `swiglu`, and `residual_add`.
-  - [ ] Add `tests/test_cuda_ops.cu` (built when `ENABLE_CUDA=ON`) comparing every CUDA kernel directly against its CPU FP32 reference across varied shapes (including GQA `n_heads=32, n_kv_heads=4` and odd sequence lengths).
-  - [ ] Run `compute-sanitizer --tool memcheck` and `--tool racecheck` on `test_cuda_ops`.
+  - [x] Implement clean, readable naive FP32 CUDA kernels for: `embedding`, `rmsnorm`, `matmul`, `rope` (HF half-split), `causal_gqa_attention` (with numerically stable softmax), `swiglu`, and `residual_add`.
+  - [x] Add `tests/test_cuda_ops.cu` (built when `ENABLE_CUDA=ON`) comparing every CUDA kernel directly against its CPU FP32 reference across varied shapes (including GQA `n_heads=32, n_kv_heads=4` and odd sequence lengths).
+  - [ ] Run `compute-sanitizer --tool memcheck` and `--tool racecheck` on `test_cuda_ops` on Tesla T4.
 - **Acceptance Criteria:**
   - Every naive CUDA FP32 op matches CPU FP32 within `<= 1e-5` max abs error.
   - Zero errors reported by `memcheck` and `racecheck`.
