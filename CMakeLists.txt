@@ -95,6 +95,19 @@ add_library(llm_ops_cpu STATIC
 target_link_libraries(llm_ops_cpu PUBLIC llm_project_options)
 
 # ------------------------------------------------------------------------------
+# Optional CUDA FP32 Operators & Memory Arena
+# ------------------------------------------------------------------------------
+if(ENABLE_CUDA)
+  add_library(llm_ops_cuda STATIC
+    src/ops/cuda/arena.cu
+  )
+  target_link_libraries(llm_ops_cuda PUBLIC
+    llm_core
+    llm_project_options
+  )
+endif()
+
+# ------------------------------------------------------------------------------
 # Transformer Model & CLI Binaries
 # ------------------------------------------------------------------------------
 add_library(llm_model STATIC
