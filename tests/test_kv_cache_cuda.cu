@@ -2,13 +2,56 @@
 
 #include "core/config.hpp"
 #include "model/kv_cache.hpp"
+#include "model/llama.hpp"
 #include "ops/cuda/cuda_utils.cuh"
 
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 
 namespace llm {
 namespace {
+
+class ScopedTempDir {
+ public:
+  explicit ScopedTempDir(std::filesystem::path dir) : dir_(std::move(dir)) {}
+  ~ScopedTempDir() {
+    std::error_code ec;
+    std::filesystem::remove_all(dir_, ec);
+  }
+  const std::filesystem::path& path() const { return dir_; }
+
+ private:
+  std::filesystem::path dir_;
+};
+
+std::int32_t argmax(const float* logits, int vocab_size) {
+  std::int32_t best_id = 0;
+  float best_val = logits[0];
+  for (int i = 1; i < vocab_size; ++i) {
+    if (logits[i] > best_val) {
+      best_val = logits[i];
+      best_id = i;
+    }
+  }
+  return best_id;
+}
+
+float max_abs_diff(const float* a, const float* b, int n) {
+  float m = 0.0f;
+  for (int i = 0; i < n; ++i) {
+    const float d = std::fabs(a[i] - b[i]);
+    if (d > m) {
+      m = d;
+    }
+  }
+  return m;
+}
 
 TEST(KVCacheCudaTest, ContiguousLayoutAndAppendKernelOnGpu) {
   ModelConfig cfg;
@@ -72,6 +115,76 @@ TEST(KVCacheCudaTest, ContiguousLayoutAndAppendKernelOnGpu) {
   }
 
   EXPECT_THROW(cache.advance(29), std::out_of_range);
+}
+
+TEST(KVCacheCudaTest, GpuCachedMatchesUncachedAndCpuOver128Tokens) {
+  const std::filesystem::path src_dir =
+      std::filesystem::path(LLM_SOURCE_DIR) / "tests/fixtures/tiny_llama";
+  ScopedTempDir ext_dir(std::filesystem::temp_directory_path() /
+                        "llm_test_kv_128_cuda");
+  std::filesystem::create_directories(ext_dir.path());
+
+  {
+    std::ifstream ifs(src_dir / "config.json");
+    ASSERT_TRUE(ifs.is_open());
+    std::ostringstream oss;
+    oss << ifs.rdbuf();
+    std::string cfg = oss.str();
+    const std::string needle = "\"max_position_embeddings\": 64";
+    const std::size_t pos = cfg.find(needle);
+    ASSERT_NE(pos, std::string::npos);
+    cfg.replace(pos, needle.size(), "\"max_position_embeddings\": 160");
+    std::ofstream ofs(ext_dir.path() / "config.json");
+    ofs << cfg;
+    ASSERT_TRUE(ofs.good());
+  }
+  std::filesystem::copy_file(src_dir / "model.safetensors",
+                             ext_dir.path() / "model.safetensors",
+                             std::filesystem::copy_options::overwrite_existing);
+
+  const std::vector<std::int32_t> prompt = {1, 5, 17, 42, 7, 128, 3, 99};
+  constexpr int kGenTokens = 128;
+
+  LlamaModel gpu_cached =
+      LlamaModel::load(ext_dir.path().string(), /*max_seq_len=*/140, Backend::CUDA);
+  LlamaModel gpu_uncached =
+      LlamaModel::load(ext_dir.path().string(), /*max_seq_len=*/140, Backend::CUDA);
+  LlamaModel cpu_cached =
+      LlamaModel::load(ext_dir.path().string(), /*max_seq_len=*/140, Backend::CPU);
+  const int V = gpu_cached.config().vocab_size;
+
+  std::vector<std::int32_t> seq = prompt;
+  ForwardOptions uncached_opts;
+  uncached_opts.last_token_only = true;
+
+  const float* gc = gpu_cached.prefill(prompt);
+  const float* gu = gpu_uncached.forward(seq, uncached_opts);
+  const float* cc = cpu_cached.prefill(prompt);
+  EXPECT_LE(max_abs_diff(gc, gu, V), 1e-4f);
+  EXPECT_LE(max_abs_diff(gc, cc, V), 1e-4f);
+
+  std::int32_t next_tok = argmax(gc, V);
+  EXPECT_EQ(next_tok, argmax(gu, V));
+  EXPECT_EQ(next_tok, argmax(cc, V));
+  seq.push_back(next_tok);
+
+  for (int step = 1; step < kGenTokens; ++step) {
+    gc = gpu_cached.decode_step(next_tok);
+    gu = gpu_uncached.forward(seq, uncached_opts);
+    cc = cpu_cached.decode_step(next_tok);
+
+    ASSERT_LE(max_abs_diff(gc, gu, V), 1e-4f)
+        << "GPU cached vs uncached drift at token " << step;
+    ASSERT_LE(max_abs_diff(gc, cc, V), 1e-4f)
+        << "GPU cached vs CPU cached drift at token " << step;
+
+    const std::int32_t gc_id = argmax(gc, V);
+    ASSERT_EQ(gc_id, argmax(gu, V)) << "Token mismatch vs uncached at " << step;
+    ASSERT_EQ(gc_id, argmax(cc, V)) << "Token mismatch vs CPU at " << step;
+
+    next_tok = gc_id;
+    seq.push_back(next_tok);
+  }
 }
 
 }  // namespace

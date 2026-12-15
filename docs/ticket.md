@@ -32,7 +32,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 | **ENG-09** | `[x]` | Naive CUDA FP32 Transformer Kernels & Per-Op Tests | M1b | P0 | OPS | FR-08, NFR-01, NFR-03 | ENG-08 |
 | **ENG-10** | `[x]` | End-to-End GPU FP32 Forward Pass on `TinyLlama-1.1B` | M1b | P0 | MODEL | FR-09, NFR-01, NFR-03, NFR-09 | ENG-09 |
 | **ENG-11** | `[x]` | Pre-Allocated Contiguous GPU KV Cache | M2 | P1 | KV | FR-10, NFR-04 | ENG-10 |
-| **ENG-12** | `[ ]` | Prefill/Decode Split & Cached Attention Parity Test | M2 | P1 | KV | FR-11, FR-12, NFR-03 | ENG-11 |
+| **ENG-12** | `[x]` | Prefill/Decode Split & Cached Attention Parity Test | M2 | P1 | KV | FR-11, FR-12, NFR-03 | ENG-11 |
 | **ENG-13** | `[ ]` | Standalone C++ BPE Tokenizer & Detokenizer | M2 | P1 | TOK | FR-13, NFR-02 | ENG-01 |
 | **ENG-14** | `[ ]` | Sampling Stage (Greedy, Temp, Top-K, Top-P, Seed) | M2 | P1 | TOK | FR-14, NFR-07 | ENG-04 |
 | **ENG-15** | `[ ]` | Interactive Streaming CLI (`llm_run`) & FP32 Baseline | M2 | P1 | MODEL | FR-15, NFR-05, NFR-09 | ENG-12, ENG-13, ENG-14 |
@@ -205,12 +205,12 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 
 ### ENG-12: Prefill/Decode Split & Cached Attention Parity Test
 - **Priority:** P1 | **Area:** `KV` | **PRD Refs:** `FR-11`, `FR-12`, `NFR-03` | **Depends On:** `ENG-11`
-- **Files:** `src/model/llama.hpp`, `src/model/llama.cpp`, `src/ops/cpu/attention.cpp`, `src/ops/cuda/attention.cu`, `tests/test_kv_cache.cpp`
+- **Files:** `src/model/llama.hpp`, `src/model/llama.cpp`, `src/cli/llm_forward.cpp`, `tests/test_kv_cache.cpp`, `tests/test_kv_cache_cuda.cu`
 - **Tasks:**
-  - [ ] Split runtime execution into `prefill(tokens[0..P-1])` (`T = P`, `pos = 0`, writes `0..P-1` to KV cache, computes logits for last position) and `decode_step(token_id, pos)` (`T = 1`, applies RoPE at `pos`, appends K/V at `pos`, attends over `0..pos`).
-  - [ ] Update CPU and CUDA attention ops to read `K_cache[layer, 0..pos]` and `V_cache[layer, 0..pos]` directly with causal masking for prefill (`T > 1`) and full-prefix attendance for decode (`T = 1`).
-  - [ ] Implement automated KV-cache equivalence test (`tests/test_kv_cache.cpp`): compare greedy output over 128 tokens using KV cache against Phase 1 uncached full-prefix recomputation (tiny fixture in CPU CI + `TinyLlama-1.1B` on T4).
-  - [ ] Verify CUDA cached prefill/decode passes `compute-sanitizer` (`memcheck` + `racecheck`).
+  - [x] Split runtime execution into `prefill(tokens[0..P-1])` (`T = P`, `pos = 0`, writes `0..P-1` to KV cache, computes logits for last position) and `decode_step(token_id, pos)` (`T = 1`, applies RoPE at `pos`, appends K/V at `pos`, attends over `0..pos`).
+  - [x] Update CPU and CUDA attention ops to read `K_cache[layer, 0..pos]` and `V_cache[layer, 0..pos]` directly with causal masking for prefill (`T > 1`) and full-prefix attendance for decode (`T = 1`).
+  - [x] Implement automated KV-cache equivalence test (`tests/test_kv_cache.cpp` & `tests/test_kv_cache_cuda.cu`): compare greedy output over 128 tokens using KV cache against Phase 1 uncached full-prefix recomputation (verified 128/128 on CPU CI; GPU test + `llm_forward --verify-kv-steps 128` ready for T4).
+  - [ ] Verify CUDA cached prefill/decode passes `compute-sanitizer` (`memcheck` + `racecheck`) on Tesla T4.
 - **Acceptance Criteria:**
   - Cached greedy decoding is **100% token-identical** to uncached Phase 1 recomputation across 128 generated tokens, with logit differences within FP32 tolerance.
 

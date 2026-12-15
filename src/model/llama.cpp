@@ -155,6 +155,7 @@ LlamaModel LlamaModel::load(const std::string& model_dir,
     model.gpu_weights_ = ops::cuda::GpuLlamaWeights::upload_from_safetensors(
         model.config_, model.safetensors_);
     model.gpu_arena_.allocate(model.config_, effective_max_seq);
+    model.kv_cache_.allocate(model.config_, effective_max_seq, Device::CUDA);
     model.host_logits_.assign(
         static_cast<std::size_t>(effective_max_seq) *
             static_cast<std::size_t>(model.config_.vocab_size),
@@ -199,6 +200,7 @@ LlamaModel LlamaModel::load(const std::string& model_dir,
   }
 
   model.arena_.allocate(model.config_, effective_max_seq);
+  model.kv_cache_.allocate(model.config_, effective_max_seq, Device::CPU);
   return model;
 }
 
@@ -208,6 +210,40 @@ const float* LlamaModel::forward(const std::vector<std::int32_t>& tokens,
     return forward_cuda(tokens, opts);
   }
   return forward_cpu(tokens, opts);
+}
+
+const float* LlamaModel::prefill(const std::vector<std::int32_t>& tokens) {
+  if (tokens.empty()) {
+    throw std::invalid_argument("LlamaModel::prefill: tokens must not be empty");
+  }
+  const int T = static_cast<int>(tokens.size());
+  if (T > max_seq_len()) {
+    throw std::invalid_argument("LlamaModel::prefill: prompt length " +
+                                std::to_string(T) + " exceeds max_seq_len " +
+                                std::to_string(max_seq_len()));
+  }
+
+  kv_cache_.reset();
+  const float* logits =
+      (backend_ == Backend::CUDA)
+          ? forward_cached_cuda(tokens.data(), T, /*pos=*/0)
+          : forward_cached_cpu(tokens.data(), T, /*pos=*/0);
+  kv_cache_.advance(T);
+  return logits;
+}
+
+const float* LlamaModel::decode_step(std::int32_t token_id) {
+  const int pos = kv_cache_.pos();
+  if (pos >= max_seq_len()) {
+    throw std::out_of_range("LlamaModel::decode_step: KV cache full at pos " +
+                            std::to_string(pos));
+  }
+  const float* logits =
+      (backend_ == Backend::CUDA)
+          ? forward_cached_cuda(&token_id, /*seq_len=*/1, pos)
+          : forward_cached_cpu(&token_id, /*seq_len=*/1, pos);
+  kv_cache_.advance(1);
+  return logits;
 }
 
 const float* LlamaModel::forward_cpu(const std::vector<std::int32_t>& tokens,
@@ -442,6 +478,164 @@ const float* LlamaModel::forward_cuda(const std::vector<std::int32_t>& tokens,
 #else
   (void)tokens;
   (void)opts;
+  throw std::runtime_error(
+      "CUDA backend is disabled; rebuild with -DENABLE_CUDA=ON");
+#endif
+}
+
+const float* LlamaModel::forward_cached_cpu(const std::int32_t* tokens,
+                                            int seq_len,
+                                            int pos) {
+  const int T = seq_len;
+  const int kv_len = pos + T;
+  const int V = config_.vocab_size;
+  const int H = config_.hidden_size;
+  const int I = config_.intermediate_size;
+  const int n_heads = config_.num_attention_heads;
+  const int n_kv_heads = config_.num_key_value_heads;
+  const int head_dim = config_.head_dim();
+  const int kv_dim = config_.kv_dim();
+  const std::size_t th = static_cast<std::size_t>(T) * static_cast<std::size_t>(H);
+  const std::size_t ti = static_cast<std::size_t>(T) * static_cast<std::size_t>(I);
+
+  ops::cpu::embedding_lookup(tokens, embed_tokens_, arena_.x, T, V, H);
+
+  for (int layer = 0; layer < config_.num_hidden_layers; ++layer) {
+    const auto& lw = layers_[static_cast<std::size_t>(layer)];
+
+    ops::cpu::rmsnorm(arena_.x, lw.input_layernorm, arena_.h, T, H, config_.rms_norm_eps);
+    ops::cpu::matmul(arena_.h, lw.q_proj, arena_.q, T, H, H);
+    ops::cpu::matmul(arena_.h, lw.k_proj, arena_.k, T, kv_dim, H);
+    ops::cpu::matmul(arena_.h, lw.v_proj, arena_.v, T, kv_dim, H);
+    ops::cpu::rope(arena_.q,
+                   arena_.k,
+                   T,
+                   n_heads,
+                   n_kv_heads,
+                   head_dim,
+                   /*pos_offset=*/pos,
+                   config_.rope_theta);
+
+    kv_cache_.append(layer, arena_.k, arena_.v, pos, T);
+
+    ops::cpu::causal_gqa_attention(arena_.q,
+                                   kv_cache_.k_layer(layer),
+                                   kv_cache_.v_layer(layer),
+                                   arena_.attn_out,
+                                   arena_.scores,
+                                   /*q_len=*/T,
+                                   /*kv_len=*/kv_len,
+                                   n_heads,
+                                   n_kv_heads,
+                                   head_dim,
+                                   /*pos_offset=*/pos);
+    ops::cpu::matmul(arena_.attn_out, lw.o_proj, arena_.proj_out, T, H, H);
+    ops::cpu::residual_add(arena_.x, arena_.proj_out, arena_.x, th);
+
+    ops::cpu::rmsnorm(
+        arena_.x, lw.post_attention_layernorm, arena_.h, T, H, config_.rms_norm_eps);
+    ops::cpu::matmul(arena_.h, lw.gate_proj, arena_.gate, T, I, H);
+    ops::cpu::matmul(arena_.h, lw.up_proj, arena_.up, T, I, H);
+    ops::cpu::swiglu(arena_.gate, arena_.up, arena_.gate, ti);
+    ops::cpu::matmul(arena_.gate, lw.down_proj, arena_.proj_out, T, H, I);
+    ops::cpu::residual_add(arena_.x, arena_.proj_out, arena_.x, th);
+  }
+
+  ops::cpu::rmsnorm(arena_.x, final_norm_, arena_.h, T, H, config_.rms_norm_eps);
+  const float* last_h =
+      arena_.h + static_cast<std::size_t>(T - 1) * static_cast<std::size_t>(H);
+  ops::cpu::matmul(last_h, lm_head_, arena_.logits, 1, V, H);
+  return arena_.logits;
+}
+
+const float* LlamaModel::forward_cached_cuda(const std::int32_t* tokens,
+                                             int seq_len,
+                                             int pos) {
+#if LLM_CUDA_ENABLED
+  const int T = seq_len;
+  const int kv_len = pos + T;
+  const int V = config_.vocab_size;
+  for (int i = 0; i < T; ++i) {
+    if (tokens[i] < 0 || tokens[i] >= V) {
+      throw std::out_of_range("LlamaModel::forward_cached_cuda: token ID " +
+                              std::to_string(tokens[i]) + " out of range [0, " +
+                              std::to_string(V) + ")");
+    }
+  }
+
+  const int H = config_.hidden_size;
+  const int I = config_.intermediate_size;
+  const int n_heads = config_.num_attention_heads;
+  const int n_kv_heads = config_.num_key_value_heads;
+  const int head_dim = config_.head_dim();
+  const int kv_dim = config_.kv_dim();
+  const std::size_t th = static_cast<std::size_t>(T) * static_cast<std::size_t>(H);
+  const std::size_t ti = static_cast<std::size_t>(T) * static_cast<std::size_t>(I);
+
+  gpu_arena_.upload_tokens(tokens, T);
+  ops::cuda::embedding_lookup(
+      gpu_arena_.d_tokens, gpu_weights_.embed_tokens, gpu_arena_.x, T, V, H);
+
+  for (int layer = 0; layer < config_.num_hidden_layers; ++layer) {
+    const auto& lw = gpu_weights_.layers[static_cast<std::size_t>(layer)];
+
+    ops::cuda::rmsnorm(
+        gpu_arena_.x, lw.input_layernorm, gpu_arena_.h, T, H, config_.rms_norm_eps);
+    ops::cuda::matmul(gpu_arena_.h, lw.q_proj, gpu_arena_.q, T, H, H);
+    ops::cuda::matmul(gpu_arena_.h, lw.k_proj, gpu_arena_.k, T, kv_dim, H);
+    ops::cuda::matmul(gpu_arena_.h, lw.v_proj, gpu_arena_.v, T, kv_dim, H);
+    ops::cuda::rope(gpu_arena_.q,
+                    gpu_arena_.k,
+                    T,
+                    n_heads,
+                    n_kv_heads,
+                    head_dim,
+                    /*pos_offset=*/pos,
+                    config_.rope_theta);
+
+    kv_cache_.append(layer, gpu_arena_.k, gpu_arena_.v, pos, T);
+
+    ops::cuda::causal_gqa_attention(gpu_arena_.q,
+                                    kv_cache_.k_layer(layer),
+                                    kv_cache_.v_layer(layer),
+                                    gpu_arena_.attn_out,
+                                    gpu_arena_.attn_scores,
+                                    /*q_len=*/T,
+                                    /*kv_len=*/kv_len,
+                                    /*max_kv_stride=*/gpu_arena_.max_seq_len(),
+                                    n_heads,
+                                    n_kv_heads,
+                                    head_dim,
+                                    /*pos_offset=*/pos);
+    ops::cuda::matmul(gpu_arena_.attn_out, lw.o_proj, gpu_arena_.proj_out, T, H, H);
+    ops::cuda::residual_add(gpu_arena_.x, gpu_arena_.proj_out, gpu_arena_.x, th);
+
+    ops::cuda::rmsnorm(gpu_arena_.x,
+                       lw.post_attention_layernorm,
+                       gpu_arena_.h,
+                       T,
+                       H,
+                       config_.rms_norm_eps);
+    ops::cuda::matmul(gpu_arena_.h, lw.gate_proj, gpu_arena_.gate, T, I, H);
+    ops::cuda::matmul(gpu_arena_.h, lw.up_proj, gpu_arena_.up, T, I, H);
+    ops::cuda::swiglu(gpu_arena_.gate, gpu_arena_.up, gpu_arena_.gate, ti);
+    ops::cuda::matmul(gpu_arena_.gate, lw.down_proj, gpu_arena_.proj_out, T, H, I);
+    ops::cuda::residual_add(gpu_arena_.x, gpu_arena_.proj_out, gpu_arena_.x, th);
+  }
+
+  ops::cuda::rmsnorm(
+      gpu_arena_.x, gpu_weights_.final_norm, gpu_arena_.h, T, H, config_.rms_norm_eps);
+  const float* last_h =
+      gpu_arena_.h + static_cast<std::size_t>(T - 1) * static_cast<std::size_t>(H);
+  ops::cuda::matmul(last_h, gpu_weights_.lm_head, gpu_arena_.logits, 1, V, H);
+
+  gpu_arena_.copy_to_host(
+      gpu_arena_.logits, host_logits_.data(), static_cast<std::size_t>(V));
+  return host_logits_.data();
+#else
+  (void)tokens;
+  (void)seq_len;
+  (void)pos;
   throw std::runtime_error(
       "CUDA backend is disabled; rebuild with -DENABLE_CUDA=ON");
 #endif
