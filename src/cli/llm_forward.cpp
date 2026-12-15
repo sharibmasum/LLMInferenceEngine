@@ -27,6 +27,7 @@ void print_usage(const char* prog) {
       << "  --dump-layers <dir>   Write per-layer FP32 activation dumps\n"
       << "  --last-only           Compute/dump only the final position logits [vocab_size]\n"
       << "  --greedy-steps <N>    Run N naive uncached greedy decode steps after forward\n"
+      << "  --verify-kv-steps <N> Verify KV-cached greedy decode matches uncached over N tokens\n"
       << "  --max-seq-len <N>     Override activation arena max sequence length\n"
       << "  -h, --help            Show this help message\n";
 }
@@ -103,6 +104,7 @@ int main(int argc, char** argv) {
     std::string dump_layers_dir;
     bool last_only = false;
     int greedy_steps = 0;
+    int verify_kv_steps = 0;
     int max_seq_len = 0;
 
     for (int i = 1; i < argc; ++i) {
@@ -133,6 +135,8 @@ int main(int argc, char** argv) {
         last_only = true;
       } else if (arg == "--greedy-steps") {
         greedy_steps = std::stoi(require_val(arg));
+      } else if (arg == "--verify-kv-steps") {
+        verify_kv_steps = std::stoi(require_val(arg));
       } else if (arg == "--max-seq-len") {
         max_seq_len = std::stoi(require_val(arg));
       } else {
@@ -162,7 +166,8 @@ int main(int argc, char** argv) {
     std::vector<std::int32_t> tokens =
         !tokens_csv.empty() ? parse_tokens_csv(tokens_csv) : read_tokens_bin(tokens_file);
 
-    const int needed_seq = static_cast<int>(tokens.size()) + std::max(0, greedy_steps);
+    const int needed_seq =
+        static_cast<int>(tokens.size()) + std::max({0, greedy_steps, verify_kv_steps});
     const int requested_max_seq = (max_seq_len > 0) ? max_seq_len : needed_seq;
 
     const auto t0 = std::chrono::steady_clock::now();
@@ -241,6 +246,47 @@ int main(int argc, char** argv) {
         std::cout << generated[i];
       }
       std::cout << "]\n";
+    }
+
+    if (verify_kv_steps > 0) {
+      std::vector<std::int32_t> cached_ids;
+      std::vector<std::int32_t> uncached_ids;
+      cached_ids.reserve(static_cast<std::size_t>(verify_kv_steps));
+      uncached_ids.reserve(static_cast<std::size_t>(verify_kv_steps));
+
+      const float* prefill_logits = model.prefill(tokens);
+      std::int32_t cur = topk_ids(prefill_logits, V, 1)[0];
+      cached_ids.push_back(cur);
+      for (int step = 1; step < verify_kv_steps; ++step) {
+        const float* dec_logits = model.decode_step(cur);
+        cur = topk_ids(dec_logits, V, 1)[0];
+        cached_ids.push_back(cur);
+      }
+
+      std::vector<std::int32_t> seq = tokens;
+      llm::ForwardOptions step_opts;
+      step_opts.last_token_only = true;
+      for (int step = 0; step < verify_kv_steps; ++step) {
+        const float* step_logits = model.forward(seq, step_opts);
+        const std::int32_t next_id = topk_ids(step_logits, V, 1)[0];
+        uncached_ids.push_back(next_id);
+        seq.push_back(next_id);
+      }
+
+      if (cached_ids != uncached_ids) {
+        for (int i = 0; i < verify_kv_steps; ++i) {
+          if (cached_ids[static_cast<std::size_t>(i)] !=
+              uncached_ids[static_cast<std::size_t>(i)]) {
+            throw std::runtime_error(
+                "KV-cache mismatch at generated token " + std::to_string(i) +
+                " (cached=" + std::to_string(cached_ids[static_cast<std::size_t>(i)]) +
+                ", uncached=" +
+                std::to_string(uncached_ids[static_cast<std::size_t>(i)]) + ")");
+          }
+        }
+      }
+      std::cout << "KV parity:   PASS (" << verify_kv_steps << "/" << verify_kv_steps
+                << " tokens identical to uncached)\n";
     }
 
     return 0;
