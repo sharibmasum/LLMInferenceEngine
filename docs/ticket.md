@@ -229,8 +229,8 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 - **Priority:** P1 | **Area:** `TOK` | **PRD Refs:** `FR-14`, `NFR-07` | **Depends On:** `ENG-04`
 - **Files:** `src/model/sampler.hpp`, `src/model/sampler.cpp`, `tests/test_sampler.cpp`
 - **Tasks:**
-  - [ ] Implement `Sampler` supporting greedy argmax (`temp == 0.0f`), temperature scaling (`logits / temp`), top-k filtering, top-p (nucleus) cumulative probability filtering, and deterministic PRNG (`std::mt19937` seeded via `--seed`).
-  - [ ] Add unit tests in `tests/test_sampler.cpp` covering argmax ties, `top_k = 1`, `top_p` cutoff boundaries, extreme logit values (NaN/overflow safety), and cross-run determinism with fixed `--seed`.
+  - [x] Implement `Sampler` supporting greedy argmax (`temp == 0.0f`), temperature scaling (`logits / temp`), top-k filtering, top-p (nucleus) cumulative probability filtering, and deterministic PRNG (`std::mt19937_64` seeded via `--seed`).
+  - [x] Add unit tests in `tests/test_sampler.cpp` covering argmax ties, `top_k = 1`, `top_p` cutoff boundaries, extreme logit values (NaN/overflow safety), and cross-run determinism with fixed `--seed`.
 - **Acceptance Criteria:**
   - All sampler unit tests pass in CI; repeated seeded runs produce bit-identical token sequences.
 
