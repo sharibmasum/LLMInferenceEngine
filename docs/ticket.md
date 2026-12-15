@@ -34,7 +34,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 | **ENG-11** | `[x]` | Pre-Allocated Contiguous GPU KV Cache | M2 | P1 | KV | FR-10, NFR-04 | ENG-10 |
 | **ENG-12** | `[x]` | Prefill/Decode Split & Cached Attention Parity Test | M2 | P1 | KV | FR-11, FR-12, NFR-03 | ENG-11 |
 | **ENG-13** | `[x]` | Standalone C++ BPE Tokenizer & Detokenizer | M2 | P1 | TOK | FR-13, NFR-02 | ENG-01 |
-| **ENG-14** | `[ ]` | Sampling Stage (Greedy, Temp, Top-K, Top-P, Seed) | M2 | P1 | TOK | FR-14, NFR-07 | ENG-04 |
+| **ENG-14** | `[x]` | Sampling Stage (Greedy, Temp, Top-K, Top-P, Seed) | M2 | P1 | TOK | FR-14, NFR-07 | ENG-04 |
 | **ENG-15** | `[ ]` | Interactive Streaming CLI (`llm_run`) & FP32 Baseline | M2 | P1 | MODEL | FR-15, NFR-05, NFR-09 | ENG-12, ENG-13, ENG-14 |
 | **ENG-16** | `[ ]` | FP16 Weights, Activations & KV Cache Execution Path | M3a | P2 | OPS | FR-16, NFR-01, NFR-03 | ENG-15 |
 | **ENG-17** | `[ ]` | Optimized Vectorized CUDA Decode GEMV (`T = 1`) | M3a | P2 | OPS | FR-17, NFR-01, NFR-03 | ENG-16 |
