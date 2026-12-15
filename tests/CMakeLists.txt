@@ -63,6 +63,18 @@ target_link_libraries(test_kv_cache_unit PRIVATE
 )
 gtest_discover_tests(test_kv_cache_unit)
 
+add_executable(test_kv_cache
+  test_kv_cache.cpp
+)
+target_link_libraries(test_kv_cache PRIVATE
+  llm_model
+  GTest::gtest_main
+)
+target_compile_definitions(test_kv_cache PRIVATE
+  LLM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+gtest_discover_tests(test_kv_cache)
+
 if(ENABLE_CUDA)
   add_executable(test_cuda_arena
     test_cuda_arena.cu
