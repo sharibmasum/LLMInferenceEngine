@@ -21,7 +21,7 @@ This is my living engineering reference for the inference engine. I update it in
 | Individual CPU FP32 ops | PyTorch FP32 | `<= 1e-5` | Verified (`ENG-06`) |
 | Full CPU FP32 forward pass | PyTorch FP32 | `<= 1e-4` | Verified on tiny fixture (`7.15e-7`, `ENG-07`) |
 | Full GPU FP32 forward pass | PyTorch FP32 | `<= 1e-3` | Verified on T4 (`TinyLlama-1.1B`: `3.71e-5`, cos `1.00000000`, `ENG-10`) |
-| KV-cached greedy decode (128 tok) | Phase 1 uncached | 100% token-identical | Verified on CPU (`<= 1e-5`, `ENG-12`); GPU test ready for T4 |
+| KV-cached greedy decode (128 tok) | Phase 1 uncached | 100% token-identical | Verified on CPU (`<= 1e-5`) & T4 GPU (`TinyLlama-1.1B`: 128/128 identical, `ENG-12`) |
 | GPU FP16 forward pass | Engine FP32 | `<= 5e-3` | Pending (`ENG-16`) |
 | GPU INT8 (`.q8`) GEMV | Exact dequant FP32 | `<= 1e-4` + WikiText-2 PPL | Pending (`ENG-21`/`22`) |
 
@@ -43,6 +43,7 @@ This is my living engineering reference for the inference engine. I update it in
   - `BpeTokenizer` (`src/core/tokenizer.hpp/.cpp`) implements `O(N log N)` min-heap BPE merges, SentencePiece `Metaspace(replacement="▁", prepend_scheme="first", split=False)` normalization, atomic `added_tokens`, `<0xXX>` byte-fallback UTF-8, and incremental `StreamDecoder` UTF-8 buffering (verified 55/55 exact match against `TinyLlama-1.1B` `AutoTokenizer`).
   - `Sampler` (`src/model/sampler.hpp/.cpp`) reuses a pre-allocated candidate buffer for greedy, temperature, top-k, and top-p (nucleus) sampling with `std::mt19937_64`.
   - `llm_run` (`src/cli/llm_run.cpp`) streams decoded UTF-8 tokens live to `stdout` and measures TTFT / decode `tok/s` / achieved `GB/s` using CUDA events (`GpuEventTimer`).
+  - **Verified on NVIDIA Tesla T4 (driver `580.82.07`, `nvcc 13.0`, `sm_75`):** `54/54` CTest cases pass (plus `4/4` `TokenizerTest` including 55/55 exact match on real `TinyLlama-1.1B` `tokenizer.json` in `57 ms`); `compute-sanitizer` reports `0` leaks, `0` errors, and `0` racecheck hazards on `test_kv_cache_cuda`; `TinyLlama-1.1B` GPU KV-cached greedy decode matches Phase 1 uncached `128/128` tokens identically; `llm_run` streams coherent responses at **`15.99 tok/s`** median (`p95 = 16.24 tok/s`, TTFT `255.13 ms`, `66.20 GB/s` = `20.69%` of T4 peak, `4233.04 MiB` VRAM), recorded in `bench/results/t4_phase2_fp32.csv`.
 
 ---
 
