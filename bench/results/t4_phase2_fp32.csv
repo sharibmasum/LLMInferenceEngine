@@ -1,0 +1,3 @@
+# gpu=Tesla T4, driver=580.82.07, nvcc=release 13.0, model=models/tinyllama, llama_cpp_commit=NA, date=2026-12-15T03:57:57Z
+engine,variant,precision,prompt_len,gen_len,ttft_ms_median,prefill_tok_s,decode_tok_s_median,decode_tok_s_p95,eff_bw_gb_s,pct_peak_bw,vram_mb,ppl_wikitext2
+llm_engine,phase2_kv_cuda,fp32,9,128,255.13,35.28,15.99,16.24,66.20,20.69,4233.04,NA

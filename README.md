@@ -46,7 +46,7 @@ HuggingFace .safetensors + config.json + tokenizer.json
 | :--- | :--- | :--- | :---: |
 | **Phase 0** | Setup & Reference | CMake C++17/CUDA build, CPU-only GitHub Actions CI, synthetic 2-layer Llama fixture, PyTorch golden-logits exporter | Complete |
 | **Phase 1** | One Model, One Forward Pass | `config.json` + zero-copy `mmap` `.safetensors` loader, CPU FP32 ops & forward pass, naive CUDA FP32 kernels, PyTorch logit parity (`3.71e-5` max err on T4 `TinyLlama-1.1B`) | Complete |
-| **Phase 2** | Autoregressive Engine | Contiguous GPU KV cache (prefill vs. decode), standalone C++ BPE tokenizer, sampling (greedy/temp/top-k/top-p), streaming CLI, FP32 baseline | In Progress |
+| **Phase 2** | Autoregressive Engine | Contiguous GPU KV cache (128/128 token parity on T4), standalone C++ BPE tokenizer (55/55 HF match), sampling (greedy/temp/top-k/top-p), streaming `llm_run` CLI, FP32 baseline (`15.99 tok/s`, `66.20 GB/s`) | Complete |
 | **Phase 3** | Fast Kernels, INT8 & Benchmarks | FP16 path, vectorized CUDA decode GEMV, tiled prefill GEMM, fused decode ops, per-channel INT8 `.q8` quantization + GEMV, WikiText-2 PPL eval, head-to-head `llama.cpp` benchmark + Nsight Compute analysis | Planned |
 | **Phase 4** | Stretch | Group-wise INT4 (`W4A16`), CUDA Graphs decode capture, batched decode / paged KV cache, `Llama-3.2-1B` / `Qwen2.5-1.5B` | Post-Phase 3 |
 
