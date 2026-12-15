@@ -109,6 +109,7 @@ if(ENABLE_CUDA)
     src/ops/cuda/swiglu.cu
     src/ops/cuda/residual.cu
     src/ops/cuda/kv_cache.cu
+    src/ops/cuda/timer.cu
   )
   target_link_libraries(llm_ops_cuda PUBLIC
     llm_core
@@ -136,6 +137,13 @@ add_executable(llm_forward
   src/cli/llm_forward.cpp
 )
 target_link_libraries(llm_forward PRIVATE
+  llm_model
+)
+
+add_executable(llm_run
+  src/cli/llm_run.cpp
+)
+target_link_libraries(llm_run PRIVATE
   llm_model
 )
 

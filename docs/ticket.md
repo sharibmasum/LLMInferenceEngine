@@ -35,7 +35,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 | **ENG-12** | `[x]` | Prefill/Decode Split & Cached Attention Parity Test | M2 | P1 | KV | FR-11, FR-12, NFR-03 | ENG-11 |
 | **ENG-13** | `[x]` | Standalone C++ BPE Tokenizer & Detokenizer | M2 | P1 | TOK | FR-13, NFR-02 | ENG-01 |
 | **ENG-14** | `[x]` | Sampling Stage (Greedy, Temp, Top-K, Top-P, Seed) | M2 | P1 | TOK | FR-14, NFR-07 | ENG-04 |
-| **ENG-15** | `[ ]` | Interactive Streaming CLI (`llm_run`) & FP32 Baseline | M2 | P1 | MODEL | FR-15, NFR-05, NFR-09 | ENG-12, ENG-13, ENG-14 |
+| **ENG-15** | `[~]` | Interactive Streaming CLI (`llm_run`) & FP32 Baseline | M2 | P1 | MODEL | FR-15, NFR-05, NFR-09 | ENG-12, ENG-13, ENG-14 |
 | **ENG-16** | `[ ]` | FP16 Weights, Activations & KV Cache Execution Path | M3a | P2 | OPS | FR-16, NFR-01, NFR-03 | ENG-15 |
 | **ENG-17** | `[ ]` | Optimized Vectorized CUDA Decode GEMV (`T = 1`) | M3a | P2 | OPS | FR-17, NFR-01, NFR-03 | ENG-16 |
 | **ENG-18** | `[ ]` | Optimized Tiled/Warptiled Prefill GEMM + cuBLAS Ablation | M3a | P2 | OPS | FR-18, NFR-01 | ENG-16 |
@@ -236,12 +236,12 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 
 ### ENG-15: Interactive Streaming CLI (`llm_run`) & FP32 Baseline
 - **Priority:** P1 | **Area:** `MODEL` | **PRD Refs:** `FR-15`, `NFR-05`, `NFR-09` | **Depends On:** `ENG-12`, `ENG-13`, `ENG-14`
-- **Files:** `src/cli/llm_run.cpp`, `bench/results/t4_phase2_fp32.csv`, `docs/engine.md`, `docs/results.md`
+- **Files:** `src/cli/llm_run.cpp`, `src/ops/cuda/timer.hpp`, `src/ops/cuda/timer.cu`, `scripts/verify_phase2_gpu.sh`, `bench/results/t4_phase2_fp32.csv`, `docs/engine.md`, `docs/results.md`
 - **Tasks:**
-  - [ ] Implement `llm_run` CLI accepting `--model`, `--prompt`, `--max-tokens`, `--temp`, `--top-k`, `--top-p`, `--seed`, and `--backend`.
-  - [ ] Stream each detokenized piece immediately to `stdout` (flushing properly and handling multi-byte UTF-8 token boundaries without garbling).
-  - [ ] Measure with CUDA events (`cudaEventElapsedTime`) and print end-of-run telemetry: TTFT (`ms`), prefill `tok/s`, decode `tok/s`, TPOT (`ms`), VRAM used (`MB`), and achieved DRAM bandwidth (`GB/s`, `%` of 320 GB/s).
-  - [ ] Record the Phase 2 FP32 baseline on Tesla T4 (`TinyLlama-1.1B`) and update `docs/engine.md` and `docs/results.md`.
+  - [x] Implement `llm_run` CLI accepting `--model`, `--prompt`, `--max-tokens`, `--temp`, `--top-k`, `--top-p`, `--seed`, and `--backend`.
+  - [x] Stream each detokenized piece immediately to `stdout` (flushing properly and handling multi-byte UTF-8 token boundaries without garbling via `StreamDecoder`).
+  - [x] Measure with CUDA events (`GpuEventTimer` / `cudaEventElapsedTime`) and print end-of-run telemetry: TTFT (`ms`), prefill `tok/s`, decode `tok/s`, TPOT (`ms`), VRAM used (`MiB`), and achieved DRAM bandwidth (`GB/s`, `%` of 320 GB/s).
+  - [ ] Run `./scripts/verify_phase2_gpu.sh --model models/tinyllama` on Tesla T4 to record `bench/results/t4_phase2_fp32.csv` and populate Phase 2 baseline numbers in `docs/results.md`.
 - **Acceptance Criteria:**
   - `./build/llm_run --model models/tinyllama --prompt "Explain how a GPU cache works:" --max-tokens 128 --temp 0.0` streams coherent text and prints accurate telemetry.
   - FP32 `tok/s` and `GB/s` baseline recorded in `bench/results/`.
