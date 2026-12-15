@@ -31,7 +31,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 | **ENG-08** | `[x]` | CUDA Memory Helpers, Weight Upload & Activation Arena | M1b | P0 | OPS | FR-08, NFR-03, NFR-04 | ENG-07 |
 | **ENG-09** | `[x]` | Naive CUDA FP32 Transformer Kernels & Per-Op Tests | M1b | P0 | OPS | FR-08, NFR-01, NFR-03 | ENG-08 |
 | **ENG-10** | `[x]` | End-to-End GPU FP32 Forward Pass on `TinyLlama-1.1B` | M1b | P0 | MODEL | FR-09, NFR-01, NFR-03, NFR-09 | ENG-09 |
-| **ENG-11** | `[ ]` | Pre-Allocated Contiguous GPU KV Cache | M2 | P1 | KV | FR-10, NFR-04 | ENG-10 |
+| **ENG-11** | `[x]` | Pre-Allocated Contiguous GPU KV Cache | M2 | P1 | KV | FR-10, NFR-04 | ENG-10 |
 | **ENG-12** | `[ ]` | Prefill/Decode Split & Cached Attention Parity Test | M2 | P1 | KV | FR-11, FR-12, NFR-03 | ENG-11 |
 | **ENG-13** | `[ ]` | Standalone C++ BPE Tokenizer & Detokenizer | M2 | P1 | TOK | FR-13, NFR-02 | ENG-01 |
 | **ENG-14** | `[ ]` | Sampling Stage (Greedy, Temp, Top-K, Top-P, Seed) | M2 | P1 | TOK | FR-14, NFR-07 | ENG-04 |
@@ -194,11 +194,11 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 
 ### ENG-11: Pre-Allocated Contiguous GPU KV Cache
 - **Priority:** P1 | **Area:** `KV` | **PRD Refs:** `FR-10`, `NFR-04` | **Depends On:** `ENG-10`
-- **Files:** `src/model/kv_cache.hpp`, `src/model/kv_cache.cpp`, `src/ops/cuda/kv_cache.cu`
+- **Files:** `src/model/kv_cache.hpp`, `src/model/kv_cache.cpp`, `src/ops/cuda/kv_cache.cuh`, `src/ops/cuda/kv_cache.cu`
 - **Tasks:**
-  - [ ] Implement `KVCache` allocating one contiguous buffer of shape `[n_layers, 2, max_seq_len, n_kv_heads, head_dim]` (supporting both CPU and CUDA backends, up to `max_position_embeddings = 2048`).
-  - [ ] Track current sequence position `pos` with `reset()` and bounds-checking (`pos + T <= max_seq_len`).
-  - [ ] Provide typed K/V slice accessors and a CUDA write/append kernel to store rotated `K` and `V` at `[layer, 0/1, pos : pos + T, :, :]`.
+  - [x] Implement `KVCache` allocating one contiguous buffer of shape `[n_layers, 2, max_seq_len, n_kv_heads, head_dim]` (supporting both CPU and CUDA backends, up to `max_position_embeddings = 2048`).
+  - [x] Track current sequence position `pos` with `reset()` and bounds-checking (`pos + T <= max_seq_len`).
+  - [x] Provide typed K/V slice accessors and a CUDA write/append kernel to store rotated `K` and `V` at `[layer, 0/1, pos : pos + T, :, :]`.
 - **Acceptance Criteria:**
   - Single allocation at startup; zero dynamic allocations when advancing `pos` across 2048 tokens.
   - Unit tests verify exact offset addressing and bounds checks on CPU and GPU.
