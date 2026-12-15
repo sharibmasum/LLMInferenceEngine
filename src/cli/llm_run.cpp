@@ -82,7 +82,13 @@ double estimate_decode_weight_bytes_fp32(const llm::ModelConfig& cfg) {
 
 class ScopedStepTimer {
  public:
-  explicit ScopedStepTimer(llm::Backend backend) : backend_(backend) {}
+  explicit ScopedStepTimer(llm::Backend backend)
+#if LLM_CUDA_ENABLED
+      : backend_(backend)
+#endif
+  {
+    (void)backend;
+  }
 
   void start() {
 #if LLM_CUDA_ENABLED
@@ -105,9 +111,9 @@ class ScopedStepTimer {
   }
 
  private:
-  llm::Backend backend_;
   std::chrono::steady_clock::time_point cpu_start_{};
 #if LLM_CUDA_ENABLED
+  llm::Backend backend_;
   llm::ops::cuda::GpuEventTimer gpu_timer_;
 #endif
 };
