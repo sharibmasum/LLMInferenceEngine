@@ -87,6 +87,15 @@ target_compile_definitions(test_tokenizer PRIVATE
 )
 gtest_discover_tests(test_tokenizer)
 
+add_executable(test_sampler
+  test_sampler.cpp
+)
+target_link_libraries(test_sampler PRIVATE
+  llm_model
+  GTest::gtest_main
+)
+gtest_discover_tests(test_sampler)
+
 if(ENABLE_CUDA)
   add_executable(test_cuda_arena
     test_cuda_arena.cu

@@ -122,6 +122,7 @@ endif()
 add_library(llm_model STATIC
   src/model/kv_cache.cpp
   src/model/llama.cpp
+  src/model/sampler.cpp
 )
 target_link_libraries(llm_model PUBLIC
   llm_core
