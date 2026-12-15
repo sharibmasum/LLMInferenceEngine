@@ -75,6 +75,18 @@ target_compile_definitions(test_kv_cache PRIVATE
 )
 gtest_discover_tests(test_kv_cache)
 
+add_executable(test_tokenizer
+  test_tokenizer.cpp
+)
+target_link_libraries(test_tokenizer PRIVATE
+  llm_core
+  GTest::gtest_main
+)
+target_compile_definitions(test_tokenizer PRIVATE
+  LLM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+gtest_discover_tests(test_tokenizer)
+
 if(ENABLE_CUDA)
   add_executable(test_cuda_arena
     test_cuda_arena.cu

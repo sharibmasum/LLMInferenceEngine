@@ -33,7 +33,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 | **ENG-10** | `[x]` | End-to-End GPU FP32 Forward Pass on `TinyLlama-1.1B` | M1b | P0 | MODEL | FR-09, NFR-01, NFR-03, NFR-09 | ENG-09 |
 | **ENG-11** | `[x]` | Pre-Allocated Contiguous GPU KV Cache | M2 | P1 | KV | FR-10, NFR-04 | ENG-10 |
 | **ENG-12** | `[x]` | Prefill/Decode Split & Cached Attention Parity Test | M2 | P1 | KV | FR-11, FR-12, NFR-03 | ENG-11 |
-| **ENG-13** | `[ ]` | Standalone C++ BPE Tokenizer & Detokenizer | M2 | P1 | TOK | FR-13, NFR-02 | ENG-01 |
+| **ENG-13** | `[x]` | Standalone C++ BPE Tokenizer & Detokenizer | M2 | P1 | TOK | FR-13, NFR-02 | ENG-01 |
 | **ENG-14** | `[ ]` | Sampling Stage (Greedy, Temp, Top-K, Top-P, Seed) | M2 | P1 | TOK | FR-14, NFR-07 | ENG-04 |
 | **ENG-15** | `[ ]` | Interactive Streaming CLI (`llm_run`) & FP32 Baseline | M2 | P1 | MODEL | FR-15, NFR-05, NFR-09 | ENG-12, ENG-13, ENG-14 |
 | **ENG-16** | `[ ]` | FP16 Weights, Activations & KV Cache Execution Path | M3a | P2 | OPS | FR-16, NFR-01, NFR-03 | ENG-15 |
@@ -216,12 +216,12 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 
 ### ENG-13: Standalone C++ BPE Tokenizer & Detokenizer
 - **Priority:** P1 | **Area:** `TOK` | **PRD Refs:** `FR-13`, `NFR-02` | **Depends On:** `ENG-01`
-- **Files:** `src/core/tokenizer.hpp`, `src/core/tokenizer.cpp`, `scripts/export_tokenizer_tests.py`, `tests/test_tokenizer.cpp`
+- **Files:** `src/core/tokenizer.hpp`, `src/core/tokenizer.cpp`, `scripts/export_tokenizer_tests.py`, `tests/test_tokenizer.cpp`, `tests/fixtures/tiny_tokenizer/`
 - **Tasks:**
-  - [ ] Implement standalone C++ BPE tokenizer/detokenizer parsing HuggingFace `tokenizer.json` (or SentencePiece `.model`) for `TinyLlama-1.1B`.
-  - [ ] Handle `BOS` (`<s>`), `EOS` (`</s>`), SentencePiece metaspace (`▁`), BPE merge priority queue/ranks, and `<0xXX>` byte-fallback UTF-8 encoding/decoding cleanly.
-  - [ ] Generate a golden corpus of 50+ diverse test strings (leading/trailing spaces, punctuation, code snippets, multi-byte UTF-8/emojis, chat templates, empty strings) using HuggingFace `AutoTokenizer`.
-  - [ ] Add `tests/test_tokenizer.cpp` asserting exact token-ID encode match and round-trip decode match across all 50+ prompts in CPU CI.
+  - [x] Implement standalone C++ BPE tokenizer/detokenizer parsing HuggingFace `tokenizer.json` for `TinyLlama-1.1B`.
+  - [x] Handle `BOS` (`<s>`), `EOS` (`</s>`), SentencePiece metaspace (`▁`), BPE merge priority queue/ranks, and `<0xXX>` byte-fallback UTF-8 encoding/decoding cleanly (including streaming UTF-8 buffering via `StreamDecoder`).
+  - [x] Generate a golden corpus of 55 diverse test strings (leading/trailing spaces, punctuation, code snippets, multi-byte UTF-8/emojis, chat templates, empty strings) using HuggingFace `AutoTokenizer`.
+  - [x] Add `tests/test_tokenizer.cpp` asserting exact token-ID encode match and round-trip decode match across all 55 prompts on both the CI fixture and real `TinyLlama-1.1B` `tokenizer.json`.
 - **Acceptance Criteria:**
   - 100% exact encode/decode match against `AutoTokenizer` for `TinyLlama-1.1B` across the entire 50+ prompt test suite in CI.
 
