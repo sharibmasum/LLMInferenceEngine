@@ -209,8 +209,8 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 - **Tasks:**
   - [x] Split runtime execution into `prefill(tokens[0..P-1])` (`T = P`, `pos = 0`, writes `0..P-1` to KV cache, computes logits for last position) and `decode_step(token_id, pos)` (`T = 1`, applies RoPE at `pos`, appends K/V at `pos`, attends over `0..pos`).
   - [x] Update CPU and CUDA attention ops to read `K_cache[layer, 0..pos]` and `V_cache[layer, 0..pos]` directly with causal masking for prefill (`T > 1`) and full-prefix attendance for decode (`T = 1`).
-  - [x] Implement automated KV-cache equivalence test (`tests/test_kv_cache.cpp` & `tests/test_kv_cache_cuda.cu`): compare greedy output over 128 tokens using KV cache against Phase 1 uncached full-prefix recomputation (verified 128/128 on CPU CI; GPU test + `llm_forward --verify-kv-steps 128` ready for T4).
-  - [ ] Verify CUDA cached prefill/decode passes `compute-sanitizer` (`memcheck` + `racecheck`) on Tesla T4.
+  - [x] Implement automated KV-cache equivalence test (`tests/test_kv_cache.cpp` & `tests/test_kv_cache_cuda.cu`): compare greedy output over 128 tokens using KV cache against Phase 1 uncached full-prefix recomputation (verified 128/128 on CPU CI and 128/128 on Tesla T4 `TinyLlama-1.1B`).
+  - [x] Verify CUDA cached prefill/decode passes `compute-sanitizer` (`memcheck` + `racecheck`) on Tesla T4 (`0` errors, `0` leaks, `0` racecheck hazards).
 - **Acceptance Criteria:**
   - Cached greedy decoding is **100% token-identical** to uncached Phase 1 recomputation across 128 generated tokens, with logit differences within FP32 tolerance.
 
@@ -241,7 +241,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
   - [x] Implement `llm_run` CLI accepting `--model`, `--prompt`, `--max-tokens`, `--temp`, `--top-k`, `--top-p`, `--seed`, and `--backend`.
   - [x] Stream each detokenized piece immediately to `stdout` (flushing properly and handling multi-byte UTF-8 token boundaries without garbling via `StreamDecoder`).
   - [x] Measure with CUDA events (`GpuEventTimer` / `cudaEventElapsedTime`) and print end-of-run telemetry: TTFT (`ms`), prefill `tok/s`, decode `tok/s`, TPOT (`ms`), VRAM used (`MiB`), and achieved DRAM bandwidth (`GB/s`, `%` of 320 GB/s).
-  - [ ] Run `./scripts/verify_phase2_gpu.sh --model models/tinyllama` on Tesla T4 to record `bench/results/t4_phase2_fp32.csv` and populate Phase 2 baseline numbers in `docs/results.md`.
+  - [x] Run `./scripts/verify_phase2_gpu.sh --model models/tinyllama` on Tesla T4 to record `bench/results/t4_phase2_fp32.csv` (`15.99 tok/s`, `66.20 GB/s`, `20.69%` peak BW, `4233.04 MiB` VRAM) and populate Phase 2 baseline numbers in `docs/results.md`.
 - **Acceptance Criteria:**
   - `./build/llm_run --model models/tinyllama --prompt "Explain how a GPU cache works:" --max-tokens 128 --temp 0.0` streams coherent text and prints accurate telemetry.
   - FP32 `tok/s` and `GB/s` baseline recorded in `bench/results/`.
