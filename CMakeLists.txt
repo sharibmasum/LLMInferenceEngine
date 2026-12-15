@@ -107,6 +107,7 @@ if(ENABLE_CUDA)
     src/ops/cuda/attention.cu
     src/ops/cuda/swiglu.cu
     src/ops/cuda/residual.cu
+    src/ops/cuda/kv_cache.cu
   )
   target_link_libraries(llm_ops_cuda PUBLIC
     llm_core
@@ -118,6 +119,7 @@ endif()
 # Transformer Model & CLI Binaries
 # ------------------------------------------------------------------------------
 add_library(llm_model STATIC
+  src/model/kv_cache.cpp
   src/model/llama.cpp
 )
 target_link_libraries(llm_model PUBLIC
