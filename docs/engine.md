@@ -21,7 +21,7 @@ This is my living engineering reference for the inference engine. I update it in
 | Individual CPU FP32 ops | PyTorch FP32 | `<= 1e-5` | Verified (`ENG-06`) |
 | Full CPU FP32 forward pass | PyTorch FP32 | `<= 1e-4` | Verified on tiny fixture (`7.15e-7`, `ENG-07`) |
 | Full GPU FP32 forward pass | PyTorch FP32 | `<= 1e-3` | Verified on T4 (`TinyLlama-1.1B`: `3.71e-5`, cos `1.00000000`, `ENG-10`) |
-| KV-cached greedy decode (128 tok) | Phase 1 uncached | 100% token-identical | Pending (`ENG-12`) |
+| KV-cached greedy decode (128 tok) | Phase 1 uncached | 100% token-identical | Verified on CPU (`<= 1e-5`, `ENG-12`); GPU test ready for T4 |
 | GPU FP16 forward pass | Engine FP32 | `<= 5e-3` | Pending (`ENG-16`) |
 | GPU INT8 (`.q8`) GEMV | Exact dequant FP32 | `<= 1e-4` + WikiText-2 PPL | Pending (`ENG-21`/`22`) |
 
