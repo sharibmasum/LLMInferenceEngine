@@ -3,6 +3,7 @@
 #include "core/config.hpp"
 #include "core/safetensors.hpp"
 #include "core/tensor.hpp"
+#include "model/kv_cache.hpp"
 
 #if LLM_CUDA_ENABLED
 #include "ops/cuda/arena.hpp"
@@ -78,10 +79,22 @@ class LlamaModel {
   int max_seq_len() const;
   std::size_t arena_bytes() const;
   std::size_t gpu_weight_bytes() const;
+  std::size_t kv_cache_bytes() const { return kv_cache_.total_bytes(); }
+  int cache_pos() const { return kv_cache_.pos(); }
+  void reset_cache() noexcept { kv_cache_.reset(); }
 
   // Dispatches one full uncached FP32 forward pass to the configured backend.
   const float* forward(const std::vector<std::int32_t>& tokens,
                        const ForwardOptions& opts = {});
+
+  // Resets the KV cache, runs prefill over prompt tokens [0..P-1], populates
+  // the KV cache, advances pos to P, and returns last-token logits [vocab_size].
+  const float* prefill(const std::vector<std::int32_t>& tokens);
+
+  // Runs a single-token decode step (T = 1) at the current KV cache position,
+  // appends K/V at pos, attends over [0..pos], advances pos by 1, and returns
+  // next-token logits [vocab_size]. Zero dynamic allocations.
+  const float* decode_step(std::int32_t token_id);
 
   // Executes one full uncached FP32 forward pass on CPU.
   const float* forward_cpu(const std::vector<std::int32_t>& tokens,
@@ -93,6 +106,8 @@ class LlamaModel {
 
  private:
   const float* resolve_f32_weight(const std::string& name);
+  const float* forward_cached_cpu(const std::int32_t* tokens, int seq_len, int pos);
+  const float* forward_cached_cuda(const std::int32_t* tokens, int seq_len, int pos);
 
   Backend backend_ = Backend::CPU;
   ModelConfig config_;
@@ -106,6 +121,7 @@ class LlamaModel {
   const float* lm_head_ = nullptr;
 
   CpuActivationArena arena_;
+  KVCache kv_cache_;
 
 #if LLM_CUDA_ENABLED
   ops::cuda::GpuLlamaWeights gpu_weights_;
