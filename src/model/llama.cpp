@@ -3,6 +3,7 @@
 #include "ops/cpu/ops.hpp"
 
 #if LLM_CUDA_ENABLED
+#include "ops/cuda/cublas_ablation.cuh"
 #include "ops/cuda/ops.cuh"
 #include "ops/cuda/ops_fp16.cuh"
 #endif
@@ -141,6 +142,25 @@ std::size_t LlamaModel::gpu_weight_bytes() const {
   }
 #endif
   return 0;
+}
+
+void LlamaModel::set_use_cublas(bool enabled) {
+#if LLM_CUDA_ENABLED
+  ops::cuda::set_use_cublas_ablation(enabled);
+#else
+  if (enabled) {
+    throw std::runtime_error(
+        "--use-cublas requires CUDA backend; rebuild with -DENABLE_CUDA=ON");
+  }
+#endif
+}
+
+bool LlamaModel::use_cublas() noexcept {
+#if LLM_CUDA_ENABLED
+  return ops::cuda::use_cublas_ablation();
+#else
+  return false;
+#endif
 }
 
 const float* LlamaModel::resolve_f32_weight(const std::string& name) {

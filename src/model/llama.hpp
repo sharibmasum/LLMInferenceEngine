@@ -90,6 +90,10 @@ class LlamaModel {
   int cache_pos() const { return kv_cache_.pos(); }
   void reset_cache() noexcept { kv_cache_.reset(); }
 
+  // Optional cuBLAS ablation toggle (CUDA only; disabled by default).
+  static void set_use_cublas(bool enabled);
+  static bool use_cublas() noexcept;
+
   // Dispatches one full uncached FP32 forward pass to the configured backend.
   const float* forward(const std::vector<std::int32_t>& tokens,
                        const ForwardOptions& opts = {});
