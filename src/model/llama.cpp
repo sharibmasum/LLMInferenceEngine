@@ -4,6 +4,7 @@
 
 #if LLM_CUDA_ENABLED
 #include "ops/cuda/ops.cuh"
+#include "ops/cuda/ops_fp16.cuh"
 #endif
 
 #include <cstdint>
@@ -50,6 +51,20 @@ void dump_gpu_buffer(const ops::cuda::GpuActivationArena& arena,
                      std::size_t count) {
   std::vector<float> host_buf(count);
   arena.copy_to_host(d_src, host_buf.data(), count);
+  write_f32_dump(dir, filename, host_buf.data(), count);
+}
+
+void dump_gpu_buffer_f16(const ops::cuda::GpuActivationArenaF16& arena,
+                         const std::string& dir,
+                         const std::string& filename,
+                         const std::uint16_t* d_src,
+                         std::size_t count) {
+  std::vector<std::uint16_t> raw_buf(count);
+  arena.copy_f16_to_host(d_src, raw_buf.data(), count);
+  std::vector<float> host_buf(count);
+  for (std::size_t i = 0; i < count; ++i) {
+    host_buf[i] = f16_to_f32(raw_buf[i]);
+  }
   write_f32_dump(dir, filename, host_buf.data(), count);
 }
 #endif
@@ -101,7 +116,8 @@ void CpuActivationArena::allocate(const ModelConfig& cfg, int max_seq) {
 int LlamaModel::max_seq_len() const {
 #if LLM_CUDA_ENABLED
   if (backend_ == Backend::CUDA) {
-    return gpu_arena_.max_seq_len();
+    return (precision_ == Precision::FP16) ? gpu_arena_f16_.max_seq_len()
+                                           : gpu_arena_.max_seq_len();
   }
 #endif
   return arena_.max_seq_len;
@@ -110,7 +126,8 @@ int LlamaModel::max_seq_len() const {
 std::size_t LlamaModel::arena_bytes() const {
 #if LLM_CUDA_ENABLED
   if (backend_ == Backend::CUDA) {
-    return gpu_arena_.total_bytes();
+    return (precision_ == Precision::FP16) ? gpu_arena_f16_.total_bytes()
+                                           : gpu_arena_.total_bytes();
   }
 #endif
   return arena_.total_bytes();
@@ -119,7 +136,8 @@ std::size_t LlamaModel::arena_bytes() const {
 std::size_t LlamaModel::gpu_weight_bytes() const {
 #if LLM_CUDA_ENABLED
   if (backend_ == Backend::CUDA) {
-    return gpu_weights_.total_bytes();
+    return (precision_ == Precision::FP16) ? gpu_weights_f16_.total_bytes()
+                                           : gpu_weights_.total_bytes();
   }
 #endif
   return 0;
@@ -137,13 +155,20 @@ const float* LlamaModel::resolve_f32_weight(const std::string& name) {
 
 LlamaModel LlamaModel::load(const std::string& model_dir,
                             int max_seq_len,
-                            Backend backend) {
+                            Backend backend,
+                            Precision precision) {
+  if (backend == Backend::CPU && precision != Precision::FP32) {
+    throw std::invalid_argument(
+        "FP16 execution requires --backend cuda; CPU backend supports FP32 only");
+  }
+
   const std::filesystem::path dir(model_dir);
   const std::filesystem::path config_path = dir / "config.json";
   const std::filesystem::path weights_path = dir / "model.safetensors";
 
   LlamaModel model;
   model.backend_ = backend;
+  model.precision_ = precision;
   model.config_ = ModelConfig::from_file(config_path.string());
   model.safetensors_ = SafetensorsFile::open(weights_path.string());
 
@@ -152,10 +177,19 @@ LlamaModel LlamaModel::load(const std::string& model_dir,
 
   if (backend == Backend::CUDA) {
 #if LLM_CUDA_ENABLED
-    model.gpu_weights_ = ops::cuda::GpuLlamaWeights::upload_from_safetensors(
-        model.config_, model.safetensors_);
-    model.gpu_arena_.allocate(model.config_, effective_max_seq);
-    model.kv_cache_.allocate(model.config_, effective_max_seq, Device::CUDA);
+    if (precision == Precision::FP16) {
+      model.gpu_weights_f16_ = ops::cuda::GpuLlamaWeightsF16::upload_from_safetensors(
+          model.config_, model.safetensors_);
+      model.gpu_arena_f16_.allocate(model.config_, effective_max_seq);
+      model.kv_cache_.allocate(
+          model.config_, effective_max_seq, Device::CUDA, DType::F16);
+    } else {
+      model.gpu_weights_ = ops::cuda::GpuLlamaWeights::upload_from_safetensors(
+          model.config_, model.safetensors_);
+      model.gpu_arena_.allocate(model.config_, effective_max_seq);
+      model.kv_cache_.allocate(
+          model.config_, effective_max_seq, Device::CUDA, DType::F32);
+    }
     model.host_logits_.assign(
         static_cast<std::size_t>(effective_max_seq) *
             static_cast<std::size_t>(model.config_.vocab_size),
@@ -353,6 +387,9 @@ const float* LlamaModel::forward_cuda(const std::vector<std::int32_t>& tokens,
 #if LLM_CUDA_ENABLED
   if (backend_ != Backend::CUDA) {
     throw std::logic_error("LlamaModel was loaded for CPU, not CUDA");
+  }
+  if (precision_ == Precision::FP16) {
+    return forward_cuda_f16(tokens, opts);
   }
   if (tokens.empty()) {
     throw std::invalid_argument("LlamaModel::forward_cuda: tokens must not be empty");
@@ -552,6 +589,9 @@ const float* LlamaModel::forward_cached_cuda(const std::int32_t* tokens,
                                              int seq_len,
                                              int pos) {
 #if LLM_CUDA_ENABLED
+  if (precision_ == Precision::FP16) {
+    return forward_cached_cuda_f16(tokens, seq_len, pos);
+  }
   const int T = seq_len;
   const int kv_len = pos + T;
   const int V = config_.vocab_size;
@@ -631,6 +671,261 @@ const float* LlamaModel::forward_cached_cuda(const std::int32_t* tokens,
 
   gpu_arena_.copy_to_host(
       gpu_arena_.logits, host_logits_.data(), static_cast<std::size_t>(V));
+  return host_logits_.data();
+#else
+  (void)tokens;
+  (void)seq_len;
+  (void)pos;
+  throw std::runtime_error(
+      "CUDA backend is disabled; rebuild with -DENABLE_CUDA=ON");
+#endif
+}
+
+const float* LlamaModel::forward_cuda_f16(const std::vector<std::int32_t>& tokens,
+                                          const ForwardOptions& opts) {
+#if LLM_CUDA_ENABLED
+  if (tokens.empty()) {
+    throw std::invalid_argument("LlamaModel::forward_cuda_f16: tokens must not be empty");
+  }
+  const int T = static_cast<int>(tokens.size());
+  if (T > gpu_arena_f16_.max_seq_len()) {
+    throw std::invalid_argument("LlamaModel::forward_cuda_f16: sequence length " +
+                                std::to_string(T) + " exceeds max_seq_len " +
+                                std::to_string(gpu_arena_f16_.max_seq_len()));
+  }
+
+  const int V = config_.vocab_size;
+  for (std::int32_t id : tokens) {
+    if (id < 0 || id >= V) {
+      throw std::out_of_range("LlamaModel::forward_cuda_f16: token ID " +
+                              std::to_string(id) + " out of range [0, " +
+                              std::to_string(V) + ")");
+    }
+  }
+
+  const int H = config_.hidden_size;
+  const int I = config_.intermediate_size;
+  const int n_heads = config_.num_attention_heads;
+  const int n_kv_heads = config_.num_key_value_heads;
+  const int head_dim = config_.head_dim();
+  const int kv_dim = config_.kv_dim();
+  const std::size_t th = static_cast<std::size_t>(T) * static_cast<std::size_t>(H);
+  const std::size_t ti = static_cast<std::size_t>(T) * static_cast<std::size_t>(I);
+  const bool dump = !opts.dump_layers_dir.empty();
+
+  gpu_arena_f16_.upload_tokens(tokens.data(), T);
+
+  ops::cuda::embedding_lookup_f16(gpu_arena_f16_.d_tokens,
+                                  gpu_weights_f16_.embed_tokens,
+                                  gpu_arena_f16_.x,
+                                  T,
+                                  V,
+                                  H);
+  if (dump) {
+    dump_gpu_buffer_f16(
+        gpu_arena_f16_, opts.dump_layers_dir, "embed.bin", gpu_arena_f16_.x, th);
+  }
+
+  for (int layer = 0; layer < config_.num_hidden_layers; ++layer) {
+    const auto& lw = gpu_weights_f16_.layers[static_cast<std::size_t>(layer)];
+
+    ops::cuda::rmsnorm_f16(gpu_arena_f16_.x,
+                           lw.input_layernorm,
+                           gpu_arena_f16_.h,
+                           T,
+                           H,
+                           config_.rms_norm_eps);
+    ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.q_proj, gpu_arena_f16_.q, T, H, H);
+    ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.k_proj, gpu_arena_f16_.k, T, kv_dim, H);
+    ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.v_proj, gpu_arena_f16_.v, T, kv_dim, H);
+    ops::cuda::rope_f16(gpu_arena_f16_.q,
+                        gpu_arena_f16_.k,
+                        T,
+                        n_heads,
+                        n_kv_heads,
+                        head_dim,
+                        /*pos_offset=*/0,
+                        config_.rope_theta);
+    ops::cuda::causal_gqa_attention_f16(gpu_arena_f16_.q,
+                                        gpu_arena_f16_.k,
+                                        gpu_arena_f16_.v,
+                                        gpu_arena_f16_.attn_out,
+                                        gpu_arena_f16_.attn_scores,
+                                        T,
+                                        T,
+                                        gpu_arena_f16_.max_seq_len(),
+                                        n_heads,
+                                        n_kv_heads,
+                                        head_dim,
+                                        /*pos_offset=*/0);
+    ops::cuda::matmul_f16(
+        gpu_arena_f16_.attn_out, lw.o_proj, gpu_arena_f16_.proj_out, T, H, H);
+    ops::cuda::residual_add_f16(
+        gpu_arena_f16_.x, gpu_arena_f16_.proj_out, gpu_arena_f16_.x, th);
+    if (dump) {
+      dump_gpu_buffer_f16(gpu_arena_f16_,
+                          opts.dump_layers_dir,
+                          "layer_" + std::to_string(layer) + "_post_attn.bin",
+                          gpu_arena_f16_.x,
+                          th);
+    }
+
+    ops::cuda::rmsnorm_f16(gpu_arena_f16_.x,
+                           lw.post_attention_layernorm,
+                           gpu_arena_f16_.h,
+                           T,
+                           H,
+                           config_.rms_norm_eps);
+    ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.gate_proj, gpu_arena_f16_.gate, T, I, H);
+    ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.up_proj, gpu_arena_f16_.up, T, I, H);
+    ops::cuda::swiglu_f16(gpu_arena_f16_.gate, gpu_arena_f16_.up, gpu_arena_f16_.gate, ti);
+    ops::cuda::matmul_f16(
+        gpu_arena_f16_.gate, lw.down_proj, gpu_arena_f16_.proj_out, T, H, I);
+    ops::cuda::residual_add_f16(
+        gpu_arena_f16_.x, gpu_arena_f16_.proj_out, gpu_arena_f16_.x, th);
+    if (dump) {
+      dump_gpu_buffer_f16(gpu_arena_f16_,
+                          opts.dump_layers_dir,
+                          "layer_" + std::to_string(layer) + "_out.bin",
+                          gpu_arena_f16_.x,
+                          th);
+    }
+  }
+
+  ops::cuda::rmsnorm_f16(gpu_arena_f16_.x,
+                         gpu_weights_f16_.final_norm,
+                         gpu_arena_f16_.h,
+                         T,
+                         H,
+                         config_.rms_norm_eps);
+  if (dump) {
+    dump_gpu_buffer_f16(
+        gpu_arena_f16_, opts.dump_layers_dir, "final_norm.bin", gpu_arena_f16_.h, th);
+  }
+
+  std::size_t out_count = 0;
+  if (opts.last_token_only) {
+    const std::uint16_t* last_h =
+        gpu_arena_f16_.h + static_cast<std::size_t>(T - 1) * static_cast<std::size_t>(H);
+    ops::cuda::matmul_f16_to_f32(
+        last_h, gpu_weights_f16_.lm_head, gpu_arena_f16_.logits, 1, V, H);
+    out_count = static_cast<std::size_t>(V);
+  } else {
+    ops::cuda::matmul_f16_to_f32(
+        gpu_arena_f16_.h, gpu_weights_f16_.lm_head, gpu_arena_f16_.logits, T, V, H);
+    out_count = static_cast<std::size_t>(T) * static_cast<std::size_t>(V);
+  }
+
+  gpu_arena_f16_.copy_to_host(gpu_arena_f16_.logits, host_logits_.data(), out_count);
+  return host_logits_.data();
+#else
+  (void)tokens;
+  (void)opts;
+  throw std::runtime_error(
+      "CUDA backend is disabled; rebuild with -DENABLE_CUDA=ON");
+#endif
+}
+
+const float* LlamaModel::forward_cached_cuda_f16(const std::int32_t* tokens,
+                                                 int seq_len,
+                                                 int pos) {
+#if LLM_CUDA_ENABLED
+  const int T = seq_len;
+  const int kv_len = pos + T;
+  const int V = config_.vocab_size;
+  for (int i = 0; i < T; ++i) {
+    if (tokens[i] < 0 || tokens[i] >= V) {
+      throw std::out_of_range("LlamaModel::forward_cached_cuda_f16: token ID " +
+                              std::to_string(tokens[i]) + " out of range [0, " +
+                              std::to_string(V) + ")");
+    }
+  }
+
+  const int H = config_.hidden_size;
+  const int I = config_.intermediate_size;
+  const int n_heads = config_.num_attention_heads;
+  const int n_kv_heads = config_.num_key_value_heads;
+  const int head_dim = config_.head_dim();
+  const int kv_dim = config_.kv_dim();
+  const std::size_t th = static_cast<std::size_t>(T) * static_cast<std::size_t>(H);
+  const std::size_t ti = static_cast<std::size_t>(T) * static_cast<std::size_t>(I);
+
+  gpu_arena_f16_.upload_tokens(tokens, T);
+  ops::cuda::embedding_lookup_f16(gpu_arena_f16_.d_tokens,
+                                  gpu_weights_f16_.embed_tokens,
+                                  gpu_arena_f16_.x,
+                                  T,
+                                  V,
+                                  H);
+
+  for (int layer = 0; layer < config_.num_hidden_layers; ++layer) {
+    const auto& lw = gpu_weights_f16_.layers[static_cast<std::size_t>(layer)];
+
+    ops::cuda::rmsnorm_f16(gpu_arena_f16_.x,
+                           lw.input_layernorm,
+                           gpu_arena_f16_.h,
+                           T,
+                           H,
+                           config_.rms_norm_eps);
+    ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.q_proj, gpu_arena_f16_.q, T, H, H);
+    ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.k_proj, gpu_arena_f16_.k, T, kv_dim, H);
+    ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.v_proj, gpu_arena_f16_.v, T, kv_dim, H);
+    ops::cuda::rope_f16(gpu_arena_f16_.q,
+                        gpu_arena_f16_.k,
+                        T,
+                        n_heads,
+                        n_kv_heads,
+                        head_dim,
+                        /*pos_offset=*/pos,
+                        config_.rope_theta);
+
+    kv_cache_.append_f16(layer, gpu_arena_f16_.k, gpu_arena_f16_.v, pos, T);
+
+    ops::cuda::causal_gqa_attention_f16(gpu_arena_f16_.q,
+                                        kv_cache_.k_layer_f16(layer),
+                                        kv_cache_.v_layer_f16(layer),
+                                        gpu_arena_f16_.attn_out,
+                                        gpu_arena_f16_.attn_scores,
+                                        /*q_len=*/T,
+                                        /*kv_len=*/kv_len,
+                                        /*max_kv_stride=*/gpu_arena_f16_.max_seq_len(),
+                                        n_heads,
+                                        n_kv_heads,
+                                        head_dim,
+                                        /*pos_offset=*/pos);
+    ops::cuda::matmul_f16(
+        gpu_arena_f16_.attn_out, lw.o_proj, gpu_arena_f16_.proj_out, T, H, H);
+    ops::cuda::residual_add_f16(
+        gpu_arena_f16_.x, gpu_arena_f16_.proj_out, gpu_arena_f16_.x, th);
+
+    ops::cuda::rmsnorm_f16(gpu_arena_f16_.x,
+                           lw.post_attention_layernorm,
+                           gpu_arena_f16_.h,
+                           T,
+                           H,
+                           config_.rms_norm_eps);
+    ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.gate_proj, gpu_arena_f16_.gate, T, I, H);
+    ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.up_proj, gpu_arena_f16_.up, T, I, H);
+    ops::cuda::swiglu_f16(gpu_arena_f16_.gate, gpu_arena_f16_.up, gpu_arena_f16_.gate, ti);
+    ops::cuda::matmul_f16(
+        gpu_arena_f16_.gate, lw.down_proj, gpu_arena_f16_.proj_out, T, H, I);
+    ops::cuda::residual_add_f16(
+        gpu_arena_f16_.x, gpu_arena_f16_.proj_out, gpu_arena_f16_.x, th);
+  }
+
+  ops::cuda::rmsnorm_f16(gpu_arena_f16_.x,
+                         gpu_weights_f16_.final_norm,
+                         gpu_arena_f16_.h,
+                         T,
+                         H,
+                         config_.rms_norm_eps);
+  const std::uint16_t* last_h =
+      gpu_arena_f16_.h + static_cast<std::size_t>(T - 1) * static_cast<std::size_t>(H);
+  ops::cuda::matmul_f16_to_f32(
+      last_h, gpu_weights_f16_.lm_head, gpu_arena_f16_.logits, 1, V, H);
+
+  gpu_arena_f16_.copy_to_host(
+      gpu_arena_f16_.logits, host_logits_.data(), static_cast<std::size_t>(V));
   return host_logits_.data();
 #else
   (void)tokens;

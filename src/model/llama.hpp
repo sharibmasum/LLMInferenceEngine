@@ -21,6 +21,11 @@ enum class Backend : std::uint8_t {
   CUDA = 1,
 };
 
+enum class Precision : std::uint8_t {
+  FP32 = 0,
+  FP16 = 1,
+};
+
 // Single contiguous pre-allocated FP32 scratchpad partitioned into 64-byte-aligned
 // slices. Eliminates dynamic allocations during the forward pass (NFR-04).
 struct CpuActivationArena {
@@ -72,10 +77,12 @@ class LlamaModel {
   // the activation arena for sequences up to max_seq_len (0 => config default).
   static LlamaModel load(const std::string& model_dir,
                          int max_seq_len = 0,
-                         Backend backend = Backend::CPU);
+                         Backend backend = Backend::CPU,
+                         Precision precision = Precision::FP32);
 
   const ModelConfig& config() const { return config_; }
   Backend backend() const { return backend_; }
+  Precision precision() const { return precision_; }
   int max_seq_len() const;
   std::size_t arena_bytes() const;
   std::size_t gpu_weight_bytes() const;
@@ -108,8 +115,12 @@ class LlamaModel {
   const float* resolve_f32_weight(const std::string& name);
   const float* forward_cached_cpu(const std::int32_t* tokens, int seq_len, int pos);
   const float* forward_cached_cuda(const std::int32_t* tokens, int seq_len, int pos);
+  const float* forward_cuda_f16(const std::vector<std::int32_t>& tokens,
+                                const ForwardOptions& opts);
+  const float* forward_cached_cuda_f16(const std::int32_t* tokens, int seq_len, int pos);
 
   Backend backend_ = Backend::CPU;
+  Precision precision_ = Precision::FP32;
   ModelConfig config_;
   SafetensorsFile safetensors_;
   // Materialized FP32 buffers for F16/BF16 or unaligned mmap tensors on CPU.
@@ -126,6 +137,8 @@ class LlamaModel {
 #if LLM_CUDA_ENABLED
   ops::cuda::GpuLlamaWeights gpu_weights_;
   ops::cuda::GpuActivationArena gpu_arena_;
+  ops::cuda::GpuLlamaWeightsF16 gpu_weights_f16_;
+  ops::cuda::GpuActivationArenaF16 gpu_arena_f16_;
   std::vector<float> host_logits_;
 #endif
 };
