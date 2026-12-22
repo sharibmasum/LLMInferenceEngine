@@ -265,12 +265,12 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 
 ### ENG-17: Optimized Vectorized CUDA Decode GEMV (`T = 1`)
 - **Priority:** P2 | **Area:** `OPS` | **PRD Refs:** `FR-17`, `NFR-01`, `NFR-03` | **Depends On:** `ENG-16`
-- **Files:** `src/ops/cuda/gemv.cu`, `tests/test_gemv.cu`, `bench/bench_gemv.cu`
+- **Files:** `src/ops/cuda/gemv.cuh`, `src/ops/cuda/gemv.cu`, `tests/test_gemv.cu`, `bench/bench_gemv.cu`
 - **Tasks:**
-  - [ ] Write custom decode `T = 1` GEMV kernels for FP32 (`float4` 128-bit loads) and FP16 (`half2`/`float4` 128-bit loads) with coalesced row-major access and warp-shuffle reductions (`__shfl_down_sync`).
-  - [ ] Tune rows-per-block / warps-per-row for `TinyLlama-1.1B` projection shapes (`[2048, 2048]`, `[256, 2048]`, `[5632, 2048]`, `[2048, 5632]`, `[32000, 2048]`).
-  - [ ] Profile standalone GEMV achieved bandwidth with Nsight Compute (`dram__throughput.avg.pct_of_peak_sustained_elapsed`).
-  - [ ] Verify parity against FP32/FP16 reference matmul and run `compute-sanitizer`.
+  - [x] Write custom decode `T = 1` GEMV kernels for FP32 (`float4` 128-bit loads) and FP16 (`half2`/`float4` 128-bit loads) with coalesced row-major access and warp-shuffle reductions (`__shfl_down_sync`).
+  - [x] Tune rows-per-block / warps-per-row for `TinyLlama-1.1B` projection shapes (`[2048, 2048]`, `[256, 2048]`, `[5632, 2048]`, `[2048, 5632]`, `[32000, 2048]`) and wire `M = 1` dispatch into `matmul` / `matmul_f16`.
+  - [ ] Profile standalone GEMV achieved bandwidth (`bench_gemv` & Nsight Compute) on Tesla T4.
+  - [ ] Verify parity (`test_gemv`) and run `compute-sanitizer` (`memcheck` + `racecheck`) on Tesla T4.
 - **Acceptance Criteria:**
   - Passes numeric parity + `compute-sanitizer` across all `TinyLlama` matrix shapes (including non-multiple-of-8 edge shapes).
   - Achieves high sustained DRAM throughput (`>= 65%` of T4 peak on standalone FP16 GEMV microbenchmark).
