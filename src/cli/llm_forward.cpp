@@ -22,6 +22,7 @@ void print_usage(const char* prog) {
       << "  --model <dir>         Directory containing config.json and model.safetensors\n"
       << "  --backend <cpu|cuda>  Execution backend (default: cpu)\n"
       << "  --precision <fp32|fp16> Precision mode (default: fp32; fp16 requires cuda)\n"
+      << "  --use-cublas          Dispatch matmul through cuBLAS for ablation benchmarking\n"
       << "  --tokens <id,...>     Comma-separated input token IDs\n"
       << "  --tokens-file <bin>   Little-endian int32 binary file of input token IDs\n"
       << "  --dump-logits <bin>   Write output FP32 logits binary\n"
@@ -105,6 +106,7 @@ int main(int argc, char** argv) {
     std::string dump_logits_path;
     std::string dump_layers_dir;
     bool last_only = false;
+    bool use_cublas = false;
     int greedy_steps = 0;
     int verify_kv_steps = 0;
     int max_seq_len = 0;
@@ -137,6 +139,8 @@ int main(int argc, char** argv) {
         dump_layers_dir = require_val(arg);
       } else if (arg == "--last-only") {
         last_only = true;
+      } else if (arg == "--use-cublas") {
+        use_cublas = true;
       } else if (arg == "--greedy-steps") {
         greedy_steps = std::stoi(require_val(arg));
       } else if (arg == "--verify-kv-steps") {
@@ -185,6 +189,7 @@ int main(int argc, char** argv) {
     const int requested_max_seq = (max_seq_len > 0) ? max_seq_len : needed_seq;
 
     const auto t0 = std::chrono::steady_clock::now();
+    llm::LlamaModel::set_use_cublas(use_cublas);
     llm::LlamaModel model = llm::LlamaModel::load(
         model_dir, requested_max_seq, exec_backend, exec_precision);
     const auto t1 = std::chrono::steady_clock::now();

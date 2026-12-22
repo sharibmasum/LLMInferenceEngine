@@ -1,4 +1,6 @@
+#include "ops/cuda/cublas_ablation.cuh"
 #include "ops/cuda/cuda_utils.cuh"
+#include "ops/cuda/gemm.cuh"
 #include "ops/cuda/gemv.cuh"
 #include "ops/cuda/ops_fp16.cuh"
 
@@ -76,36 +78,6 @@ __global__ void rmsnorm_f16_kernel(const __half* __restrict__ x,
   for (int i = tid; i < hidden_size; i += kRmsNormThreads) {
     const float val = __half2float(x_row[i]) * inv_rms * __half2float(weight[i]);
     out_row[i] = __float2half_rn(val);
-  }
-}
-
-template <typename OutT>
-__global__ void matmul_f16_kernel(const __half* __restrict__ x,
-                                  const __half* __restrict__ w,
-                                  OutT* __restrict__ y,
-                                  int M,
-                                  int N,
-                                  int K) {
-  const int n = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x);
-  const int m = static_cast<int>(blockIdx.y * blockDim.y + threadIdx.y);
-  if (m >= M || n >= N) {
-    return;
-  }
-
-  const __half* x_row = x + static_cast<std::size_t>(m) * static_cast<std::size_t>(K);
-  const __half* w_row = w + static_cast<std::size_t>(n) * static_cast<std::size_t>(K);
-
-  float acc = 0.0f;
-  for (int k = 0; k < K; ++k) {
-    acc += __half2float(x_row[k]) * __half2float(w_row[k]);
-  }
-  const std::size_t out_idx =
-      static_cast<std::size_t>(m) * static_cast<std::size_t>(N) +
-      static_cast<std::size_t>(n);
-  if constexpr (std::is_same_v<OutT, __half>) {
-    y[out_idx] = __float2half_rn(acc);
-  } else {
-    y[out_idx] = acc;
   }
 }
 
@@ -332,21 +304,15 @@ void matmul_f16(const std::uint16_t* d_x,
   if (M == 0 || N == 0) {
     return;
   }
+  if (use_cublas_ablation()) {
+    cublas_matmul_f16(d_x, d_w, d_y, M, N, K);
+    return;
+  }
   if (M == 1) {
     gemv_f16(d_x, d_w, d_y, N, K);
     return;
   }
-  const dim3 block(16, 16);
-  const dim3 grid(static_cast<unsigned int>(ceil_div(N, 16)),
-                  static_cast<unsigned int>(ceil_div(M, 16)));
-  matmul_f16_kernel<__half><<<grid, block>>>(
-      reinterpret_cast<const __half*>(d_x),
-      reinterpret_cast<const __half*>(d_w),
-      reinterpret_cast<__half*>(d_y),
-      M,
-      N,
-      K);
-  CUDA_CHECK_LAST();
+  gemm_f16(d_x, d_w, d_y, M, N, K);
 }
 
 void matmul_f16_to_f32(const std::uint16_t* d_x,
@@ -361,21 +327,15 @@ void matmul_f16_to_f32(const std::uint16_t* d_x,
   if (M == 0 || N == 0) {
     return;
   }
+  if (use_cublas_ablation()) {
+    cublas_matmul_f16_to_f32(d_x, d_w, d_y, M, N, K);
+    return;
+  }
   if (M == 1) {
     gemv_f16_to_f32(d_x, d_w, d_y, N, K);
     return;
   }
-  const dim3 block(16, 16);
-  const dim3 grid(static_cast<unsigned int>(ceil_div(N, 16)),
-                  static_cast<unsigned int>(ceil_div(M, 16)));
-  matmul_f16_kernel<float><<<grid, block>>>(
-      reinterpret_cast<const __half*>(d_x),
-      reinterpret_cast<const __half*>(d_w),
-      d_y,
-      M,
-      N,
-      K);
-  CUDA_CHECK_LAST();
+  gemm_f16_to_f32(d_x, d_w, d_y, M, N, K);
 }
 
 void rope_f16(std::uint16_t* d_q,

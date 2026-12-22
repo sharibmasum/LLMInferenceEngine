@@ -164,4 +164,14 @@ if(ENABLE_CUDA)
     GTest::gtest_main
   )
   gtest_discover_tests(test_gemv)
+
+  add_executable(test_gemm
+    test_gemm.cu
+  )
+  target_link_libraries(test_gemm PRIVATE
+    llm_ops_cuda
+    llm_ops_cpu
+    GTest::gtest_main
+  )
+  gtest_discover_tests(test_gemm)
 endif()
