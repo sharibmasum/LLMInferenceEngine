@@ -43,6 +43,7 @@ void print_usage(const char* prog) {
       << ")\n"
       << "  --precision <fp32|fp16> Precision mode (default: fp32; fp16 requires cuda)\n"
       << "  --use-cublas         Dispatch GEMM/GEMV through cuBLAS for ablation benchmarking\n"
+      << "  --no-fusion          Disable fused CUDA decode kernels for ablation benchmarking\n"
       << "  --max-seq-len <N>    Override KV cache / arena sequence capacity\n"
       << "  --no-eos             Do not stop early on EOS token (useful for benchmarking)\n"
       << "  --quiet              Suppress generated text output on stdout\n"
@@ -138,6 +139,7 @@ int main(int argc, char** argv) {
     bool stop_on_eos = true;
     bool quiet = false;
     bool use_cublas = false;
+    bool use_fusion = true;
     std::string csv_out_path;
 #if LLM_CUDA_ENABLED
     std::string backend_str = "cuda";
@@ -187,6 +189,8 @@ int main(int argc, char** argv) {
         quiet = true;
       } else if (arg == "--use-cublas") {
         use_cublas = true;
+      } else if (arg == "--no-fusion") {
+        use_fusion = false;
       } else if (arg == "--csv-out") {
         csv_out_path = require_val(arg);
       } else {
@@ -250,6 +254,7 @@ int main(int argc, char** argv) {
     llm::LlamaModel::set_use_cublas(use_cublas);
     llm::LlamaModel model = llm::LlamaModel::load(
         model_dir, requested_max_seq, exec_backend, exec_precision);
+    model.set_use_fusion(use_fusion);
     const auto load_t1 = std::chrono::steady_clock::now();
     const double load_ms =
         std::chrono::duration<double, std::milli>(load_t1 - load_t0).count();
@@ -347,10 +352,16 @@ int main(int argc, char** argv) {
 
     const std::string prec_upper =
         (exec_precision == llm::Precision::FP16) ? "FP16" : "FP32";
-    const std::string matmul_tag = use_cublas ? ", cuBLAS ablation" : "";
+    std::string mode_tag;
+    if (exec_backend == llm::Backend::CUDA) {
+      mode_tag += use_fusion ? ", fused" : ", unfused";
+    }
+    if (use_cublas) {
+      mode_tag += ", cuBLAS ablation";
+    }
     std::cerr << std::fixed << std::setprecision(2);
     std::cerr << "\n--- Telemetry (" << backend_str << ", " << prec_upper
-              << " + KV Cache" << matmul_tag << ") ---\n";
+              << " + KV Cache" << mode_tag << ") ---\n";
     std::cerr << "Load time:     " << load_ms << " ms\n";
     std::cerr << "Prompt tokens: " << prompt_len << "\n";
     std::cerr << "Generated:     " << generated_tokens << " tokens (" << decode_steps
@@ -391,6 +402,9 @@ int main(int argc, char** argv) {
           (exec_precision == llm::Precision::FP16)
               ? ("phase3a_fp16_" + backend_str)
               : ("phase2_kv_" + backend_str);
+      if (!use_fusion && exec_backend == llm::Backend::CUDA) {
+        variant += "_unfused";
+      }
       if (use_cublas) {
         variant += "_cublas";
       }
