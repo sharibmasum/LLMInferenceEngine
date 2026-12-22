@@ -154,4 +154,14 @@ if(ENABLE_CUDA)
     LLM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
   )
   gtest_discover_tests(test_fp16_parity)
+
+  add_executable(test_gemv
+    test_gemv.cu
+  )
+  target_link_libraries(test_gemv PRIVATE
+    llm_ops_cuda
+    llm_ops_cpu
+    GTest::gtest_main
+  )
+  gtest_discover_tests(test_gemv)
 endif()

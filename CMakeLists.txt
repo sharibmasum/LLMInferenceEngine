@@ -111,6 +111,7 @@ if(ENABLE_CUDA)
     src/ops/cuda/kv_cache.cu
     src/ops/cuda/timer.cu
     src/ops/cuda/ops_fp16.cu
+    src/ops/cuda/gemv.cu
   )
   target_link_libraries(llm_ops_cuda PUBLIC
     llm_core
@@ -147,6 +148,15 @@ add_executable(llm_run
 target_link_libraries(llm_run PRIVATE
   llm_model
 )
+
+if(ENABLE_CUDA)
+  add_executable(bench_gemv
+    bench/bench_gemv.cu
+  )
+  target_link_libraries(bench_gemv PRIVATE
+    llm_ops_cuda
+  )
+endif()
 
 # ------------------------------------------------------------------------------
 # Testing (GoogleTest v1.14.0)
