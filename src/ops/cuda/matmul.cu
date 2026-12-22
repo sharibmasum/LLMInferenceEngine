@@ -1,4 +1,5 @@
 #include "ops/cuda/cuda_utils.cuh"
+#include "ops/cuda/gemv.cuh"
 #include "ops/cuda/ops.cuh"
 
 #include <stdexcept>
@@ -37,6 +38,10 @@ void matmul(const float* d_x, const float* d_w, float* d_y, int M, int N, int K)
     throw std::invalid_argument("cuda::matmul: negative dimensions");
   }
   if (M == 0 || N == 0) {
+    return;
+  }
+  if (M == 1) {
+    gemv_f32(d_x, d_w, d_y, N, K);
     return;
   }
 

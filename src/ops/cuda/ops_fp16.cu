@@ -1,4 +1,5 @@
 #include "ops/cuda/cuda_utils.cuh"
+#include "ops/cuda/gemv.cuh"
 #include "ops/cuda/ops_fp16.cuh"
 
 #include <cuda_fp16.h>
@@ -331,6 +332,10 @@ void matmul_f16(const std::uint16_t* d_x,
   if (M == 0 || N == 0) {
     return;
   }
+  if (M == 1) {
+    gemv_f16(d_x, d_w, d_y, N, K);
+    return;
+  }
   const dim3 block(16, 16);
   const dim3 grid(static_cast<unsigned int>(ceil_div(N, 16)),
                   static_cast<unsigned int>(ceil_div(M, 16)));
@@ -354,6 +359,10 @@ void matmul_f16_to_f32(const std::uint16_t* d_x,
     throw std::invalid_argument("cuda::matmul_f16_to_f32: negative dimensions");
   }
   if (M == 0 || N == 0) {
+    return;
+  }
+  if (M == 1) {
+    gemv_f16_to_f32(d_x, d_w, d_y, N, K);
     return;
   }
   const dim3 block(16, 16);
