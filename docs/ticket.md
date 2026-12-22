@@ -254,12 +254,12 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 
 ### ENG-16: FP16 Weights, Activations & KV Cache Execution Path
 - **Priority:** P2 | **Area:** `OPS` | **PRD Refs:** `FR-16`, `NFR-01`, `NFR-03` | **Depends On:** `ENG-15`
-- **Files:** `src/core/safetensors.cpp`, `src/model/kv_cache.hpp`, `src/model/llama.cpp`, `src/ops/cuda/*_fp16.cu`, `tests/test_fp16_parity.cu`
+- **Files:** `src/core/safetensors.cpp`, `src/model/kv_cache.hpp`, `src/model/llama.cpp`, `src/ops/cuda/ops_fp16.cuh`, `src/ops/cuda/ops_fp16.cu`, `tests/test_fp16_parity.cu`
 - **Tasks:**
-  - [ ] Load `F16`/`BF16` weights directly into GPU `__half` buffers (halving weight VRAM to `~2.2 GB` for `TinyLlama-1.1B`).
-  - [ ] Support FP16 activation arena and FP16 KV cache while maintaining **FP32 accumulation** inside RMSNorm, Softmax, and GEMM/GEMV dot products.
-  - [ ] Add `--precision fp16|fp32` flag to `llm_forward` and `llm_run`.
-  - [ ] Validate FP16 logits against FP32 reference (`<= 5e-3` max abs error) and run `compute-sanitizer` (`memcheck` + `racecheck`).
+  - [x] Load `F16`/`BF16` weights directly into GPU `__half` buffers (halving weight VRAM to `~2.2 GB` for `TinyLlama-1.1B`).
+  - [x] Support FP16 activation arena and FP16 KV cache while maintaining **FP32 accumulation** inside RMSNorm, Softmax, and GEMM/GEMV dot products.
+  - [x] Add `--precision fp16|fp32` flag to `llm_forward` and `llm_run`.
+  - [ ] Validate FP16 logits against FP32 reference (`<= 5e-3` max abs error) and run `compute-sanitizer` (`memcheck` + `racecheck`) on Tesla T4.
 - **Acceptance Criteria:**
   - FP16 end-to-end logits match FP32 within `<= 5e-3` max abs error on validation prompts and pass `compute-sanitizer`.
 
