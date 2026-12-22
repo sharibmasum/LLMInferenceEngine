@@ -44,6 +44,16 @@ This is my living engineering reference for the inference engine. I update it in
   - `Sampler` (`src/model/sampler.hpp/.cpp`) reuses a pre-allocated candidate buffer for greedy, temperature, top-k, and top-p (nucleus) sampling with `std::mt19937_64`.
   - `llm_run` (`src/cli/llm_run.cpp`) streams decoded UTF-8 tokens live to `stdout` and measures TTFT / decode `tok/s` / achieved `GB/s` using CUDA events (`GpuEventTimer`).
   - **Verified on NVIDIA Tesla T4 (driver `580.82.07`, `nvcc 13.0`, `sm_75`):** `54/54` CTest cases pass (plus `4/4` `TokenizerTest` including 55/55 exact match on real `TinyLlama-1.1B` `tokenizer.json` in `57 ms`); `compute-sanitizer` reports `0` leaks, `0` errors, and `0` racecheck hazards on `test_kv_cache_cuda`; `TinyLlama-1.1B` GPU KV-cached greedy decode matches Phase 1 uncached `128/128` tokens identically; `llm_run` streams coherent responses at **`15.99 tok/s`** median (`p95 = 16.24 tok/s`, TTFT `255.13 ms`, `66.20 GB/s` = `20.69%` of T4 peak, `4233.04 MiB` VRAM), recorded in `bench/results/t4_phase2_fp32.csv`.
+- **Phase 3a FP16 path, vectorized GEMV, tiled GEMM & fused decode ops (`ENG-16`–`ENG-19`):**
+  - **FP16 storage + FP32 accumulation (`ENG-16`):** `GpuLlamaWeightsF16`, `GpuActivationArenaF16` (FP16 activations + FP32 attention score scratch & FP32 output logits), and `KVCache(DType::F16)` halve weight and KV-cache VRAM (`~2.1 GB` weights for `TinyLlama-1.1B`) while keeping FP32/FP64 accumulation in RMSNorm, RoPE, Softmax, and GEMM/GEMV.
+  - **Vectorized 128-bit decode GEMV (`ENG-17`):** `gemv_f32` (`float4` = `4× fp32`) and `gemv_f16` / `gemv_f16_to_f32` (`float4` = `8× fp16` / `4× half2`) coalesce 512 B/warp transactions along `K` with pure `__shfl_down_sync` FP32 reductions. Adaptive occupancy: `2 rows/warp` (`8 rows/block`, `4 warps/block`) for `N >= 1024` (reusing loaded `x` vectors across 2 output rows) and `4 warps/row` cooperative block reduction for small `N < 1024` (`k_proj`/`v_proj`), with a safe scalar fallback for odd/unaligned `K`.
+  - **Tiled prefill GEMM + cuBLAS ablation (`ENG-18`):** `gemm_f32`/`gemm_f16` use a `64×64×16` shared-memory tile (`+1` padded to eliminate bank conflicts) with `4×4` register blocking per thread (`256` threads/block); `--use-cublas` enables `cublasSgemm`/`cublasGemmEx(CUBLAS_COMPUTE_32F)` strictly for ablation benchmarking.
+  - **Fused decode kernels & warp-parallel GQA (`ENG-19`):**
+    - `fused_residual_rmsnorm`: updates `x += residual` in-place and computes `rmsnorm(x)` in a single launch with warp-shuffle FP64 variance reduction.
+    - `fused_rope_kv_append`: rotates `Q` in-place, rotates `K` directly into `K_cache[pos]`, and copies `V` directly into `V_cache[pos]` in 1 launch instead of 3 (`rope(Q)`, `rope(K)`, `kv_cache_append`).
+    - `fused_swiglu`: 128-bit `float4` (`4× fp32` / `8× fp16`) vectorized `silu(gate) * up`.
+    - `gqa_decode_attention`: 1 CTA (`4` warps) per Q head using online FlashDecoding-style per-warp softmax over `[0, kv_len)` in registers + 4-warp shared-memory merge, eliminating global `attn_scores` traffic completely.
+    - **Launch count reduction (22-layer `TinyLlama-1.1B` decode step):** reduced from **`355` launches/token** (`16/layer × 22 + 3`) down to **`267` launches/token** (`12/layer × 22 + 3`) — **88 fewer kernel launches/token (-24.8%)**, toggleable via `--no-fusion` for ablation.
 
 ---
 
