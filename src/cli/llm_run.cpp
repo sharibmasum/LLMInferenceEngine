@@ -41,6 +41,7 @@ void print_usage(const char* prog) {
       << "cpu"
 #endif
       << ")\n"
+      << "  --precision <fp32|fp16> Precision mode (default: fp32; fp16 requires cuda)\n"
       << "  --max-seq-len <N>    Override KV cache / arena sequence capacity\n"
       << "  --no-eos             Do not stop early on EOS token (useful for benchmarking)\n"
       << "  --quiet              Suppress generated text output on stdout\n"
@@ -60,7 +61,8 @@ std::string read_text_file(const std::string& path) {
 
 // Estimates weight bytes streamed per single-token decode step (all layer
 // weights + final norm + lm_head, plus 1 row of embed_tokens).
-double estimate_decode_weight_bytes_fp32(const llm::ModelConfig& cfg) {
+double estimate_decode_weight_bytes(const llm::ModelConfig& cfg,
+                                    llm::Precision precision) {
   const double V = static_cast<double>(cfg.vocab_size);
   const double H = static_cast<double>(cfg.hidden_size);
   const double I = static_cast<double>(cfg.intermediate_size);
@@ -77,7 +79,10 @@ double estimate_decode_weight_bytes_fp32(const llm::ModelConfig& cfg) {
       L * per_layer_params +
       H +                      // final_norm
       V * H;                   // lm_head
-  return total_params * static_cast<double>(sizeof(float));
+  const double elem_bytes = (precision == llm::Precision::FP16)
+                                ? static_cast<double>(sizeof(std::uint16_t))
+                                : static_cast<double>(sizeof(float));
+  return total_params * elem_bytes;
 }
 
 class ScopedStepTimer {
@@ -137,6 +142,7 @@ int main(int argc, char** argv) {
 #else
     std::string backend_str = "cpu";
 #endif
+    std::string precision_str = "fp32";
 
     for (int i = 1; i < argc; ++i) {
       const std::string arg = argv[i];
@@ -169,6 +175,8 @@ int main(int argc, char** argv) {
         sampler_cfg.seed = std::stoull(require_val(arg));
       } else if (arg == "--backend") {
         backend_str = require_val(arg);
+      } else if (arg == "--precision") {
+        precision_str = require_val(arg);
       } else if (arg == "--max-seq-len") {
         max_seq_len = std::stoi(require_val(arg));
       } else if (arg == "--no-eos") {
@@ -206,6 +214,16 @@ int main(int argc, char** argv) {
                                   "' (expected 'cpu' or 'cuda')");
     }
 
+    llm::Precision exec_precision = llm::Precision::FP32;
+    if (precision_str == "fp32") {
+      exec_precision = llm::Precision::FP32;
+    } else if (precision_str == "fp16") {
+      exec_precision = llm::Precision::FP16;
+    } else {
+      throw std::invalid_argument("Unsupported precision '" + precision_str +
+                                  "' (expected 'fp32' or 'fp16')");
+    }
+
     const std::filesystem::path dir(model_dir);
     const llm::BpeTokenizer tokenizer =
         llm::BpeTokenizer::from_file((dir / "tokenizer.json").string());
@@ -225,8 +243,8 @@ int main(int argc, char** argv) {
             : std::min(needed_seq, cfg_peek.max_position_embeddings);
 
     const auto load_t0 = std::chrono::steady_clock::now();
-    llm::LlamaModel model =
-        llm::LlamaModel::load(model_dir, requested_max_seq, exec_backend);
+    llm::LlamaModel model = llm::LlamaModel::load(
+        model_dir, requested_max_seq, exec_backend, exec_precision);
     const auto load_t1 = std::chrono::steady_clock::now();
     const double load_ms =
         std::chrono::duration<double, std::milli>(load_t1 - load_t0).count();
@@ -297,13 +315,17 @@ int main(int argc, char** argv) {
     const double tpot_ms =
         (decode_steps > 0) ? (decode_ms / static_cast<double>(decode_steps)) : 0.0;
 
+    const double kv_elem_bytes = (exec_precision == llm::Precision::FP16)
+                                     ? static_cast<double>(sizeof(std::uint16_t))
+                                     : static_cast<double>(sizeof(float));
     const double avg_ctx =
         static_cast<double>(prompt_len) + 0.5 * static_cast<double>(decode_steps);
     const double kv_read_bytes_per_step =
         static_cast<double>(model.config().num_hidden_layers) * 2.0 * avg_ctx *
-        static_cast<double>(model.config().kv_dim()) * sizeof(float);
+        static_cast<double>(model.config().kv_dim()) * kv_elem_bytes;
     const double bytes_per_decode_step =
-        estimate_decode_weight_bytes_fp32(model.config()) + kv_read_bytes_per_step;
+        estimate_decode_weight_bytes(model.config(), exec_precision) +
+        kv_read_bytes_per_step;
     const double eff_bw_gb_s =
         (decode_steps > 0 && decode_ms > 0.0)
             ? ((bytes_per_decode_step * static_cast<double>(decode_steps)) /
@@ -318,8 +340,11 @@ int main(int argc, char** argv) {
                   (1024.0 * 1024.0)
             : 0.0;
 
+    const std::string prec_upper =
+        (exec_precision == llm::Precision::FP16) ? "FP16" : "FP32";
     std::cerr << std::fixed << std::setprecision(2);
-    std::cerr << "\n--- Telemetry (" << backend_str << ", FP32 + KV Cache) ---\n";
+    std::cerr << "\n--- Telemetry (" << backend_str << ", " << prec_upper
+              << " + KV Cache) ---\n";
     std::cerr << "Load time:     " << load_ms << " ms\n";
     std::cerr << "Prompt tokens: " << prompt_len << "\n";
     std::cerr << "Generated:     " << generated_tokens << " tokens (" << decode_steps
@@ -356,8 +381,12 @@ int main(int argc, char** argv) {
                "prefill_tok_s,decode_tok_s_median,decode_tok_s_p95,eff_bw_gb_s,"
                "pct_peak_bw,vram_mb,ppl_wikitext2\n";
       }
+      const std::string variant =
+          (exec_precision == llm::Precision::FP16)
+              ? ("phase3a_fp16_" + backend_str)
+              : ("phase2_kv_" + backend_str);
       ofs << std::fixed << std::setprecision(2)
-          << "llm_engine,phase2_kv_" << backend_str << ",fp32," << prompt_len << ","
+          << "llm_engine," << variant << "," << precision_str << "," << prompt_len << ","
           << generated_tokens << "," << ttft_ms << "," << prefill_tok_s << ","
           << decode_tok_s << "," << decode_tok_s << "," << eff_bw_gb_s << ","
           << pct_peak_bw << "," << vram_mb << ",NA\n";
