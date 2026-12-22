@@ -101,4 +101,98 @@ class GpuActivationArena {
   int max_seq_len_ = 0;
 };
 
+// -----------------------------------------------------------------------------
+// FP16 Weight Slab & Activation Arena (IEEE-754 half bits stored as uint16_t)
+// -----------------------------------------------------------------------------
+
+struct GpuLlamaLayerWeightsF16 {
+  const std::uint16_t* input_layernorm = nullptr;           // [hidden_size]
+  const std::uint16_t* q_proj = nullptr;                    // [hidden_size, hidden_size]
+  const std::uint16_t* k_proj = nullptr;                    // [kv_dim, hidden_size]
+  const std::uint16_t* v_proj = nullptr;                    // [kv_dim, hidden_size]
+  const std::uint16_t* o_proj = nullptr;                    // [hidden_size, hidden_size]
+  const std::uint16_t* post_attention_layernorm = nullptr;  // [hidden_size]
+  const std::uint16_t* gate_proj = nullptr;                 // [intermediate_size, hidden_size]
+  const std::uint16_t* up_proj = nullptr;                   // [intermediate_size, hidden_size]
+  const std::uint16_t* down_proj = nullptr;                 // [hidden_size, intermediate_size]
+};
+
+// Move-only RAII container holding all FP16 Llama weights in a single
+// 256-byte-aligned contiguous CUDA allocation (~2.1 GB for TinyLlama-1.1B).
+class GpuLlamaWeightsF16 {
+ public:
+  GpuLlamaWeightsF16() = default;
+  ~GpuLlamaWeightsF16();
+
+  GpuLlamaWeightsF16(const GpuLlamaWeightsF16&) = delete;
+  GpuLlamaWeightsF16& operator=(const GpuLlamaWeightsF16&) = delete;
+
+  GpuLlamaWeightsF16(GpuLlamaWeightsF16&& other) noexcept;
+  GpuLlamaWeightsF16& operator=(GpuLlamaWeightsF16&& other) noexcept;
+
+  static GpuLlamaWeightsF16 upload_from_safetensors(const ModelConfig& cfg,
+                                                    const SafetensorsFile& st);
+
+  void reset() noexcept;
+  std::size_t total_bytes() const { return total_bytes_; }
+  bool empty() const { return device_blob_ == nullptr; }
+
+  const std::uint16_t* embed_tokens = nullptr;
+  std::vector<GpuLlamaLayerWeightsF16> layers;
+  const std::uint16_t* final_norm = nullptr;
+  const std::uint16_t* lm_head = nullptr;
+
+ private:
+  void* device_blob_ = nullptr;
+  std::size_t total_bytes_ = 0;
+};
+
+// Single pre-allocated contiguous GPU scratchpad holding FP16 activations
+// alongside FP32 attention score scratch and FP32 output logits.
+class GpuActivationArenaF16 {
+ public:
+  GpuActivationArenaF16() = default;
+  ~GpuActivationArenaF16();
+
+  GpuActivationArenaF16(const GpuActivationArenaF16&) = delete;
+  GpuActivationArenaF16& operator=(const GpuActivationArenaF16&) = delete;
+
+  GpuActivationArenaF16(GpuActivationArenaF16&& other) noexcept;
+  GpuActivationArenaF16& operator=(GpuActivationArenaF16&& other) noexcept;
+
+  void allocate(const ModelConfig& cfg, int max_seq);
+  void reset() noexcept;
+
+  int max_seq_len() const { return max_seq_len_; }
+  std::size_t total_bytes() const { return total_bytes_; }
+  bool empty() const { return device_blob_ == nullptr; }
+
+  void upload_tokens(const std::int32_t* host_tokens, int seq_len);
+  void copy_to_host(const float* d_src, float* h_dst, std::size_t count) const;
+  void copy_f16_to_host(const std::uint16_t* d_src,
+                        std::uint16_t* h_dst,
+                        std::size_t count) const;
+  void synchronize() const;
+
+  std::int32_t* d_tokens = nullptr;   // [max_seq_len]
+  std::uint16_t* x = nullptr;         // [max_seq_len, hidden_size]
+  std::uint16_t* h = nullptr;         // [max_seq_len, hidden_size]
+  std::uint16_t* q = nullptr;         // [max_seq_len, hidden_size]
+  std::uint16_t* k = nullptr;         // [max_seq_len, kv_dim]
+  std::uint16_t* v = nullptr;         // [max_seq_len, kv_dim]
+  float* attn_scores = nullptr;       // [max_seq_len, num_attention_heads, max_seq_len] (FP32)
+  std::uint16_t* attn_out = nullptr;  // [max_seq_len, hidden_size]
+  std::uint16_t* proj_out = nullptr;  // [max_seq_len, hidden_size]
+  std::uint16_t* gate = nullptr;      // [max_seq_len, intermediate_size]
+  std::uint16_t* up = nullptr;        // [max_seq_len, intermediate_size]
+  float* logits = nullptr;            // [max_seq_len, vocab_size] (FP32)
+
+ private:
+  void clear_pointers() noexcept;
+
+  void* device_blob_ = nullptr;
+  std::size_t total_bytes_ = 0;
+  int max_seq_len_ = 0;
+};
+
 }  // namespace llm::ops::cuda
