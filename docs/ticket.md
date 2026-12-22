@@ -277,11 +277,11 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 
 ### ENG-18: Optimized Tiled/Warptiled Prefill GEMM + cuBLAS Ablation
 - **Priority:** P2 | **Area:** `OPS` | **PRD Refs:** `FR-18`, `NFR-01` | **Depends On:** `ENG-16`
-- **Files:** `src/ops/cuda/gemm.cu`, `src/ops/cuda/cublas_ablation.cu`, `tests/test_gemm.cu`
+- **Files:** `src/ops/cuda/gemm.cuh`, `src/ops/cuda/gemm.cu`, `src/ops/cuda/cublas_ablation.cuh`, `src/ops/cuda/cublas_ablation.cu`, `tests/test_gemm.cu`
 - **Tasks:**
-  - [ ] Implement shared-memory tiled / register-warptiled SGEMM & HGEMM for `T > 1` prefill projections.
-  - [ ] Add optional `--use-cublas` dispatch flag (compiled when cuBLAS is available) strictly for ablation benchmarking against my custom GEMM/GEMV kernels.
-  - [ ] Unit-test custom GEMM against CPU/cuBLAS reference across prompt lengths `T ∈ {1, 7, 32, 64, 128, 512}`.
+  - [x] Implement shared-memory tiled / 4×4 register-blocked SGEMM & HGEMM (`64×64×16`) for `T > 1` prefill projections.
+  - [x] Add optional `--use-cublas` dispatch flag (compiled when cuBLAS is available) strictly for ablation benchmarking against my custom GEMM/GEMV kernels.
+  - [x] Add `tests/test_gemm.cu` comparing custom GEMM against CPU/cuBLAS reference across prompt lengths `T ∈ {1, 7, 32, 64, 128, 512}` (verify on Tesla T4).
 - **Acceptance Criteria:**
   - Custom prefill GEMM matches reference within FP32 (`<= 1e-4`) / FP16 (`<= 5e-3`) tolerances and passes `compute-sanitizer`.
   - `--use-cublas` toggles cleanly for apples-to-apples ablation measurements.
