@@ -60,7 +60,7 @@ if(ENABLE_CUDA)
 
   find_package(CUDAToolkit REQUIRED)
   target_compile_definitions(llm_project_options INTERFACE LLM_CUDA_ENABLED=1)
-  target_link_libraries(llm_project_options INTERFACE CUDA::cudart)
+  target_link_libraries(llm_project_options INTERFACE CUDA::cudart CUDA::cublas)
   target_compile_options(llm_project_options INTERFACE
     $<$<COMPILE_LANGUAGE:CUDA>:--expt-relaxed-constexpr -Xcompiler=-Wall,-Wextra>
   )
@@ -112,6 +112,8 @@ if(ENABLE_CUDA)
     src/ops/cuda/timer.cu
     src/ops/cuda/ops_fp16.cu
     src/ops/cuda/gemv.cu
+    src/ops/cuda/gemm.cu
+    src/ops/cuda/cublas_ablation.cu
   )
   target_link_libraries(llm_ops_cuda PUBLIC
     llm_core
