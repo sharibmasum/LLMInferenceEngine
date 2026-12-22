@@ -59,6 +59,63 @@ float bf16_to_f32(std::uint16_t bits) {
   return result;
 }
 
+std::uint16_t f32_to_f16(float value) {
+  std::uint32_t bits = 0;
+  std::memcpy(&bits, &value, sizeof(float));
+
+  const std::uint16_t sign = static_cast<std::uint16_t>((bits >> 16) & 0x8000u);
+  const std::uint32_t exp = (bits >> 23) & 0xFFu;
+  const std::uint32_t mant = bits & 0x7FFFFFu;
+
+  if (exp == 255u) {
+    // Inf or NaN
+    if (mant == 0u) {
+      return static_cast<std::uint16_t>(sign | 0x7C00u);
+    }
+    const std::uint16_t nan_mant = static_cast<std::uint16_t>(mant >> 13);
+    return static_cast<std::uint16_t>(sign | 0x7C00u | (nan_mant ? nan_mant : 1u));
+  }
+
+  // Rebias exponent from FP32 (127) to FP16 (15).
+  const std::int32_t new_exp = static_cast<std::int32_t>(exp) - 112;
+  if (new_exp >= 31) {
+    // Overflow to infinity
+    return static_cast<std::uint16_t>(sign | 0x7C00u);
+  }
+  if (new_exp <= 0) {
+    if (new_exp < -10) {
+      // Underflow to signed zero
+      return sign;
+    }
+    // Subnormal FP16 with round-to-nearest-even
+    const std::uint32_t full_mant = mant | 0x800000u;
+    const std::uint32_t shift = static_cast<std::uint32_t>(14 - new_exp);
+    const std::uint32_t half_ulp = 1u << (shift - 1u);
+    std::uint32_t rounded = full_mant >> shift;
+    const std::uint32_t rem = full_mant & ((1u << shift) - 1u);
+    if (rem > half_ulp || (rem == half_ulp && (rounded & 1u) != 0u)) {
+      ++rounded;
+    }
+    return static_cast<std::uint16_t>(sign | rounded);
+  }
+
+  // Normal FP16 with round-to-nearest-even
+  std::uint32_t f16_exp = static_cast<std::uint32_t>(new_exp);
+  std::uint32_t f16_mant = mant >> 13;
+  const std::uint32_t rem = mant & 0x1FFFu;
+  if (rem > 0x1000u || (rem == 0x1000u && (f16_mant & 1u) != 0u)) {
+    ++f16_mant;
+    if (f16_mant == 0x400u) {
+      f16_mant = 0u;
+      ++f16_exp;
+      if (f16_exp >= 31u) {
+        return static_cast<std::uint16_t>(sign | 0x7C00u);
+      }
+    }
+  }
+  return static_cast<std::uint16_t>(sign | (f16_exp << 10) | f16_mant);
+}
+
 namespace {
 
 std::uint64_t read_le_u64(const std::uint8_t* ptr) {
@@ -309,6 +366,44 @@ Tensor SafetensorsFile::load_as_f32(const std::string& name) const {
   Tensor out(m.shape, DType::F32);
   copy_to_f32(name, out.data_as<float>(), out.numel());
   return out;
+}
+
+void SafetensorsFile::copy_to_f16(const std::string& name,
+                                  std::uint16_t* dst,
+                                  std::size_t dst_numel) const {
+  const TensorView view = tensor_view(name);
+  const std::size_t n = view.numel();
+  if (dst_numel != n) {
+    throw std::invalid_argument("Destination buffer size mismatch for tensor '" + name +
+                                "': expected " + std::to_string(n) + ", got " +
+                                std::to_string(dst_numel));
+  }
+
+  const auto* src_bytes = static_cast<const std::uint8_t*>(view.data());
+  switch (view.dtype()) {
+    case DType::F16:
+      if (n > 0) {
+        std::memcpy(dst, src_bytes, n * sizeof(std::uint16_t));
+      }
+      return;
+    case DType::F32:
+      for (std::size_t i = 0; i < n; ++i) {
+        float val = 0.0f;
+        std::memcpy(&val, src_bytes + i * sizeof(float), sizeof(float));
+        dst[i] = f32_to_f16(val);
+      }
+      return;
+    case DType::BF16:
+      for (std::size_t i = 0; i < n; ++i) {
+        std::uint16_t raw = 0;
+        std::memcpy(&raw, src_bytes + i * sizeof(std::uint16_t), sizeof(std::uint16_t));
+        dst[i] = f32_to_f16(bf16_to_f32(raw));
+      }
+      return;
+    case DType::I8:
+      throw std::runtime_error("Cannot convert raw I8 tensor '" + name +
+                               "' to F16 without quantization scales");
+  }
 }
 
 TensorView SafetensorsFile::require_tensor(

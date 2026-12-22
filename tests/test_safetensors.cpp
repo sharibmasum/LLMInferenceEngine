@@ -135,6 +135,20 @@ TEST(SafetensorsTest, F16AndBF16ScalarConversions) {
   EXPECT_FLOAT_EQ(bf16_to_f32(0x4049), 3.140625f);
   EXPECT_TRUE(std::isinf(bf16_to_f32(0x7F80)));
   EXPECT_TRUE(std::isnan(bf16_to_f32(0x7FC0)));
+
+  // F32 -> F16 round-trip for normals, subnormals, signed zero, overflow, Inf/NaN
+  EXPECT_EQ(f32_to_f16(0.0f), 0x0000u);
+  EXPECT_EQ(f32_to_f16(-0.0f), 0x8000u);
+  EXPECT_EQ(f32_to_f16(1.0f), 0x3C00u);
+  EXPECT_EQ(f32_to_f16(-2.5f), 0xC100u);
+  EXPECT_EQ(f32_to_f16(65504.0f), 0x7BFFu);
+  EXPECT_EQ(f32_to_f16(1e5f), 0x7C00u);
+  EXPECT_EQ(f32_to_f16(-1e5f), 0xFC00u);
+  EXPECT_EQ(f32_to_f16(std::ldexp(1.0f, -24)), 0x0001u);
+  EXPECT_EQ(f32_to_f16(1023.0f * std::ldexp(1.0f, -24)), 0x03FFu);
+  EXPECT_EQ(f32_to_f16(1e-20f), 0x0000u);
+  EXPECT_EQ(f32_to_f16(std::numeric_limits<float>::infinity()), 0x7C00u);
+  EXPECT_TRUE(std::isnan(f16_to_f32(f32_to_f16(std::numeric_limits<float>::quiet_NaN()))));
 }
 
 TEST(SafetensorsTest, LoadsF16AndBF16TensorsToF32) {

@@ -110,6 +110,7 @@ if(ENABLE_CUDA)
     src/ops/cuda/residual.cu
     src/ops/cuda/kv_cache.cu
     src/ops/cuda/timer.cu
+    src/ops/cuda/ops_fp16.cu
   )
   target_link_libraries(llm_ops_cuda PUBLIC
     llm_core

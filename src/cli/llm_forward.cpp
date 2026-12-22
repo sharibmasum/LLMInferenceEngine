@@ -21,6 +21,7 @@ void print_usage(const char* prog) {
       << "Options:\n"
       << "  --model <dir>         Directory containing config.json and model.safetensors\n"
       << "  --backend <cpu|cuda>  Execution backend (default: cpu)\n"
+      << "  --precision <fp32|fp16> Precision mode (default: fp32; fp16 requires cuda)\n"
       << "  --tokens <id,...>     Comma-separated input token IDs\n"
       << "  --tokens-file <bin>   Little-endian int32 binary file of input token IDs\n"
       << "  --dump-logits <bin>   Write output FP32 logits binary\n"
@@ -98,6 +99,7 @@ int main(int argc, char** argv) {
   try {
     std::string model_dir;
     std::string backend = "cpu";
+    std::string precision = "fp32";
     std::string tokens_csv;
     std::string tokens_file;
     std::string dump_logits_path;
@@ -123,6 +125,8 @@ int main(int argc, char** argv) {
         model_dir = require_val(arg);
       } else if (arg == "--backend") {
         backend = require_val(arg);
+      } else if (arg == "--precision") {
+        precision = require_val(arg);
       } else if (arg == "--tokens") {
         tokens_csv = require_val(arg);
       } else if (arg == "--tokens-file") {
@@ -159,6 +163,16 @@ int main(int argc, char** argv) {
                                   "' (expected 'cpu' or 'cuda')");
     }
 
+    llm::Precision exec_precision = llm::Precision::FP32;
+    if (precision == "fp32") {
+      exec_precision = llm::Precision::FP32;
+    } else if (precision == "fp16") {
+      exec_precision = llm::Precision::FP16;
+    } else {
+      throw std::invalid_argument("Unsupported precision '" + precision +
+                                  "' (expected 'fp32' or 'fp16')");
+    }
+
     if (tokens_csv.empty() == tokens_file.empty()) {
       throw std::invalid_argument("Specify exactly one of --tokens or --tokens-file");
     }
@@ -171,8 +185,8 @@ int main(int argc, char** argv) {
     const int requested_max_seq = (max_seq_len > 0) ? max_seq_len : needed_seq;
 
     const auto t0 = std::chrono::steady_clock::now();
-    llm::LlamaModel model =
-        llm::LlamaModel::load(model_dir, requested_max_seq, exec_backend);
+    llm::LlamaModel model = llm::LlamaModel::load(
+        model_dir, requested_max_seq, exec_backend, exec_precision);
     const auto t1 = std::chrono::steady_clock::now();
 
     llm::ForwardOptions opts;
@@ -201,6 +215,7 @@ int main(int argc, char** argv) {
 
     std::cout << std::fixed << std::setprecision(2);
     std::cout << "Backend:     " << backend << "\n";
+    std::cout << "Precision:   " << precision << "\n";
     std::cout << "Seq len:     " << tokens.size() << "\n";
     std::cout << "Vocab size:  " << V << "\n";
     std::cout << "Load time:   " << load_ms << " ms\n";

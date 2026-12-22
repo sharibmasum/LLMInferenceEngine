@@ -11,8 +11,9 @@
 
 namespace llm {
 
-// IEEE-754 binary16 (FP16) and bfloat16 (BF16) to FP32 conversion helpers.
+// IEEE-754 binary16 (FP16) and bfloat16 (BF16) conversion helpers.
 float f16_to_f32(std::uint16_t bits);
+std::uint16_t f32_to_f16(float value);
 float bf16_to_f32(std::uint16_t bits);
 
 struct TensorMeta {
@@ -72,6 +73,11 @@ class SafetensorsFile {
 
   // Converts an F32, F16, or BF16 tensor directly into caller-provided FP32 buffer.
   void copy_to_f32(const std::string& name, float* dst, std::size_t dst_numel) const;
+
+  // Copies/converts an F16, BF16, or F32 tensor directly into caller-provided IEEE-754 FP16 bits.
+  void copy_to_f16(const std::string& name,
+                   std::uint16_t* dst,
+                   std::size_t dst_numel) const;
 
   // Validates all required Llama tensor names/shapes and returns zero-copy views.
   LlamaWeightViews extract_llama_weights(const ModelConfig& cfg) const;

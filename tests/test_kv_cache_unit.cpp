@@ -93,5 +93,29 @@ TEST(KVCacheUnitTest, EnforcesBoundsChecksAndMoveSemantics) {
   EXPECT_EQ(c2.max_seq_len(), 16);
 }
 
+TEST(KVCacheUnitTest, SupportsFP16StorageHalvingMemoryFootprint) {
+  const ModelConfig cfg = make_test_config();
+  KVCache f32_cache;
+  f32_cache.allocate(cfg, /*max_seq_len=*/64, Device::CPU, DType::F32);
+
+  KVCache f16_cache;
+  f16_cache.allocate(cfg, /*max_seq_len=*/64, Device::CPU, DType::F16);
+
+  EXPECT_EQ(f16_cache.dtype(), DType::F16);
+  EXPECT_EQ(f16_cache.total_bytes() * 2u, f32_cache.total_bytes());
+  EXPECT_THROW(f16_cache.k_layer(0), std::logic_error);
+
+  const int kv_dim = cfg.kv_dim();
+  std::vector<std::uint16_t> k_in(static_cast<std::size_t>(2 * kv_dim), 0x3C00u);
+  std::vector<std::uint16_t> v_in(static_cast<std::size_t>(2 * kv_dim), 0xC000u);
+  f16_cache.append_f16(/*layer=*/1, k_in.data(), v_in.data(), /*pos=*/0, /*seq_len=*/2);
+  f16_cache.advance(2);
+
+  for (int d = 0; d < kv_dim; ++d) {
+    EXPECT_EQ(f16_cache.k_slice_f16(1, 1)[d], 0x3C00u);
+    EXPECT_EQ(f16_cache.v_slice_f16(1, 1)[d], 0xC000u);
+  }
+}
+
 }  // namespace
 }  // namespace llm
