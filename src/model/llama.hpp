@@ -94,6 +94,10 @@ class LlamaModel {
   static void set_use_cublas(bool enabled);
   static bool use_cublas() noexcept;
 
+  // Toggle fused CUDA decode kernels (enabled by default; disable with --no-fusion for ablation).
+  void set_use_fusion(bool enabled) noexcept { use_fusion_ = enabled; }
+  bool use_fusion() const noexcept { return use_fusion_; }
+
   // Dispatches one full uncached FP32 forward pass to the configured backend.
   const float* forward(const std::vector<std::int32_t>& tokens,
                        const ForwardOptions& opts = {});
@@ -125,6 +129,7 @@ class LlamaModel {
 
   Backend backend_ = Backend::CPU;
   Precision precision_ = Precision::FP32;
+  bool use_fusion_ = true;
   ModelConfig config_;
   SafetensorsFile safetensors_;
   // Materialized FP32 buffers for F16/BF16 or unaligned mmap tensors on CPU.

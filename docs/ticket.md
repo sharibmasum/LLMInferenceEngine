@@ -288,13 +288,14 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 
 ### ENG-19: Fused CUDA Decode Kernels & Warp-Parallel GQA
 - **Priority:** P2 | **Area:** `OPS` | **PRD Refs:** `FR-19`, `NFR-01`, `NFR-03`, `NFR-09` | **Depends On:** `ENG-17`
-- **Files:** `src/ops/cuda/fused_ops.cu`, `src/ops/cuda/attention_decode.cu`, `tests/test_fused_ops.cu`, `docs/engine.md`
+- **Files:** `src/ops/cuda/fused_ops.cuh`, `src/ops/cuda/fused_ops.cu`, `src/ops/cuda/attention_decode.cuh`, `src/ops/cuda/attention_decode.cu`, `tests/test_fused_ops.cu`, `scripts/verify_phase3a_gpu.sh`, `docs/engine.md`
 - **Tasks:**
-  - [ ] Implement fused **Residual Add + RMSNorm** kernel (eliminating extra DRAM read/write pass of hidden state `x`).
-  - [ ] Implement fused **RoPE + KV-Cache Append** kernel (rotating `Q, K` and writing `K, V` directly into the KV cache in one launch).
-  - [ ] Implement fused **SwiGLU** (`silu(gate) * up`) vectorized kernel.
-  - [ ] Implement warp-parallel single-query **GQA Decode Attention** kernel (one warp or CTA per Q head, online softmax over `0..pos`, vectorized head reads).
-  - [ ] Verify every fused kernel matches its unfused equivalent within tolerance, passes `compute-sanitizer`, and update `docs/engine.md` with kernel designs and launch reduction count.
+  - [x] Implement fused **Residual Add + RMSNorm** kernel (eliminating extra DRAM read/write pass of hidden state `x`).
+  - [x] Implement fused **RoPE + KV-Cache Append** kernel (rotating `Q, K` and writing `K, V` directly into the KV cache in one launch).
+  - [x] Implement fused **SwiGLU** (`silu(gate) * up`) 128-bit vectorized kernel.
+  - [x] Implement warp-parallel single-query **GQA Decode Attention** kernel (one 4-warp CTA per Q head, online softmax over `0..pos`, zero global `attn_scores` traffic).
+  - [x] Add `tests/test_fused_ops.cu`, `--no-fusion` ablation flag, `scripts/verify_phase3a_gpu.sh`, and update `docs/engine.md` with kernel designs and launch reduction count (`355 -> 267` launches/token, `-24.8%`).
+  - [ ] Run `./scripts/verify_phase3a_gpu.sh --model models/tinyllama` on Tesla T4 to verify `compute-sanitizer`, FP16 parity (`<= 5e-3`), standalone GEMV `GB/s`, and record `bench/results/t4_phase3a_fp16.csv`.
 - **Acceptance Criteria:**
   - All fused kernels pass parity tests and `compute-sanitizer`.
   - Measurable decode latency and launch-count reduction recorded via `nsys`.

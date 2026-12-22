@@ -114,6 +114,8 @@ if(ENABLE_CUDA)
     src/ops/cuda/gemv.cu
     src/ops/cuda/gemm.cu
     src/ops/cuda/cublas_ablation.cu
+    src/ops/cuda/fused_ops.cu
+    src/ops/cuda/attention_decode.cu
   )
   target_link_libraries(llm_ops_cuda PUBLIC
     llm_core

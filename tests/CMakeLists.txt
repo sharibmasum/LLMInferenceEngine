@@ -174,4 +174,16 @@ if(ENABLE_CUDA)
     GTest::gtest_main
   )
   gtest_discover_tests(test_gemm)
+
+  add_executable(test_fused_ops
+    test_fused_ops.cu
+  )
+  target_link_libraries(test_fused_ops PRIVATE
+    llm_model
+    GTest::gtest_main
+  )
+  target_compile_definitions(test_fused_ops PRIVATE
+    LLM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  )
+  gtest_discover_tests(test_fused_ops)
 endif()
