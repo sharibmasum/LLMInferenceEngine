@@ -3,7 +3,9 @@
 #include "ops/cpu/ops.hpp"
 
 #if LLM_CUDA_ENABLED
+#include "ops/cuda/attention_decode.cuh"
 #include "ops/cuda/cublas_ablation.cuh"
+#include "ops/cuda/fused_ops.cuh"
 #include "ops/cuda/ops.cuh"
 #include "ops/cuda/ops_fp16.cuh"
 #endif
@@ -636,55 +638,134 @@ const float* LlamaModel::forward_cached_cuda(const std::int32_t* tokens,
   ops::cuda::embedding_lookup(
       gpu_arena_.d_tokens, gpu_weights_.embed_tokens, gpu_arena_.x, T, V, H);
 
-  for (int layer = 0; layer < config_.num_hidden_layers; ++layer) {
-    const auto& lw = gpu_weights_.layers[static_cast<std::size_t>(layer)];
-
-    ops::cuda::rmsnorm(
-        gpu_arena_.x, lw.input_layernorm, gpu_arena_.h, T, H, config_.rms_norm_eps);
-    ops::cuda::matmul(gpu_arena_.h, lw.q_proj, gpu_arena_.q, T, H, H);
-    ops::cuda::matmul(gpu_arena_.h, lw.k_proj, gpu_arena_.k, T, kv_dim, H);
-    ops::cuda::matmul(gpu_arena_.h, lw.v_proj, gpu_arena_.v, T, kv_dim, H);
-    ops::cuda::rope(gpu_arena_.q,
-                    gpu_arena_.k,
-                    T,
-                    n_heads,
-                    n_kv_heads,
-                    head_dim,
-                    /*pos_offset=*/pos,
-                    config_.rope_theta);
-
-    kv_cache_.append(layer, gpu_arena_.k, gpu_arena_.v, pos, T);
-
-    ops::cuda::causal_gqa_attention(gpu_arena_.q,
-                                    kv_cache_.k_layer(layer),
-                                    kv_cache_.v_layer(layer),
-                                    gpu_arena_.attn_out,
-                                    gpu_arena_.attn_scores,
-                                    /*q_len=*/T,
-                                    /*kv_len=*/kv_len,
-                                    /*max_kv_stride=*/gpu_arena_.max_seq_len(),
-                                    n_heads,
-                                    n_kv_heads,
-                                    head_dim,
-                                    /*pos_offset=*/pos);
-    ops::cuda::matmul(gpu_arena_.attn_out, lw.o_proj, gpu_arena_.proj_out, T, H, H);
-    ops::cuda::residual_add(gpu_arena_.x, gpu_arena_.proj_out, gpu_arena_.x, th);
-
+  if (use_fusion_) {
+    const int n_layers = config_.num_hidden_layers;
     ops::cuda::rmsnorm(gpu_arena_.x,
-                       lw.post_attention_layernorm,
+                       gpu_weights_.layers[0].input_layernorm,
                        gpu_arena_.h,
                        T,
                        H,
                        config_.rms_norm_eps);
-    ops::cuda::matmul(gpu_arena_.h, lw.gate_proj, gpu_arena_.gate, T, I, H);
-    ops::cuda::matmul(gpu_arena_.h, lw.up_proj, gpu_arena_.up, T, I, H);
-    ops::cuda::swiglu(gpu_arena_.gate, gpu_arena_.up, gpu_arena_.gate, ti);
-    ops::cuda::matmul(gpu_arena_.gate, lw.down_proj, gpu_arena_.proj_out, T, H, I);
-    ops::cuda::residual_add(gpu_arena_.x, gpu_arena_.proj_out, gpu_arena_.x, th);
-  }
 
-  ops::cuda::rmsnorm(
-      gpu_arena_.x, gpu_weights_.final_norm, gpu_arena_.h, T, H, config_.rms_norm_eps);
+    for (int layer = 0; layer < n_layers; ++layer) {
+      const auto& lw = gpu_weights_.layers[static_cast<std::size_t>(layer)];
+
+      ops::cuda::matmul(gpu_arena_.h, lw.q_proj, gpu_arena_.q, T, H, H);
+      ops::cuda::matmul(gpu_arena_.h, lw.k_proj, gpu_arena_.k, T, kv_dim, H);
+      ops::cuda::matmul(gpu_arena_.h, lw.v_proj, gpu_arena_.v, T, kv_dim, H);
+      ops::cuda::fused_rope_kv_append_f32(gpu_arena_.q,
+                                          gpu_arena_.k,
+                                          gpu_arena_.v,
+                                          kv_cache_.k_layer(layer),
+                                          kv_cache_.v_layer(layer),
+                                          T,
+                                          n_heads,
+                                          n_kv_heads,
+                                          head_dim,
+                                          /*pos_offset=*/pos,
+                                          config_.rope_theta);
+
+      if (T == 1) {
+        ops::cuda::gqa_decode_attention_f32(gpu_arena_.q,
+                                            kv_cache_.k_layer(layer),
+                                            kv_cache_.v_layer(layer),
+                                            gpu_arena_.attn_out,
+                                            kv_len,
+                                            n_heads,
+                                            n_kv_heads,
+                                            head_dim);
+      } else {
+        ops::cuda::causal_gqa_attention(gpu_arena_.q,
+                                        kv_cache_.k_layer(layer),
+                                        kv_cache_.v_layer(layer),
+                                        gpu_arena_.attn_out,
+                                        gpu_arena_.attn_scores,
+                                        /*q_len=*/T,
+                                        /*kv_len=*/kv_len,
+                                        /*max_kv_stride=*/gpu_arena_.max_seq_len(),
+                                        n_heads,
+                                        n_kv_heads,
+                                        head_dim,
+                                        /*pos_offset=*/pos);
+      }
+
+      ops::cuda::matmul(gpu_arena_.attn_out, lw.o_proj, gpu_arena_.proj_out, T, H, H);
+      ops::cuda::fused_residual_rmsnorm_f32(gpu_arena_.x,
+                                            gpu_arena_.proj_out,
+                                            lw.post_attention_layernorm,
+                                            gpu_arena_.h,
+                                            T,
+                                            H,
+                                            config_.rms_norm_eps);
+
+      ops::cuda::matmul(gpu_arena_.h, lw.gate_proj, gpu_arena_.gate, T, I, H);
+      ops::cuda::matmul(gpu_arena_.h, lw.up_proj, gpu_arena_.up, T, I, H);
+      ops::cuda::fused_swiglu_f32(gpu_arena_.gate, gpu_arena_.up, gpu_arena_.gate, ti);
+      ops::cuda::matmul(gpu_arena_.gate, lw.down_proj, gpu_arena_.proj_out, T, H, I);
+
+      const float* next_norm =
+          (layer + 1 < n_layers)
+              ? gpu_weights_.layers[static_cast<std::size_t>(layer + 1)].input_layernorm
+              : gpu_weights_.final_norm;
+      ops::cuda::fused_residual_rmsnorm_f32(gpu_arena_.x,
+                                            gpu_arena_.proj_out,
+                                            next_norm,
+                                            gpu_arena_.h,
+                                            T,
+                                            H,
+                                            config_.rms_norm_eps);
+    }
+  } else {
+    for (int layer = 0; layer < config_.num_hidden_layers; ++layer) {
+      const auto& lw = gpu_weights_.layers[static_cast<std::size_t>(layer)];
+
+      ops::cuda::rmsnorm(
+          gpu_arena_.x, lw.input_layernorm, gpu_arena_.h, T, H, config_.rms_norm_eps);
+      ops::cuda::matmul(gpu_arena_.h, lw.q_proj, gpu_arena_.q, T, H, H);
+      ops::cuda::matmul(gpu_arena_.h, lw.k_proj, gpu_arena_.k, T, kv_dim, H);
+      ops::cuda::matmul(gpu_arena_.h, lw.v_proj, gpu_arena_.v, T, kv_dim, H);
+      ops::cuda::rope(gpu_arena_.q,
+                      gpu_arena_.k,
+                      T,
+                      n_heads,
+                      n_kv_heads,
+                      head_dim,
+                      /*pos_offset=*/pos,
+                      config_.rope_theta);
+
+      kv_cache_.append(layer, gpu_arena_.k, gpu_arena_.v, pos, T);
+
+      ops::cuda::causal_gqa_attention(gpu_arena_.q,
+                                      kv_cache_.k_layer(layer),
+                                      kv_cache_.v_layer(layer),
+                                      gpu_arena_.attn_out,
+                                      gpu_arena_.attn_scores,
+                                      /*q_len=*/T,
+                                      /*kv_len=*/kv_len,
+                                      /*max_kv_stride=*/gpu_arena_.max_seq_len(),
+                                      n_heads,
+                                      n_kv_heads,
+                                      head_dim,
+                                      /*pos_offset=*/pos);
+      ops::cuda::matmul(gpu_arena_.attn_out, lw.o_proj, gpu_arena_.proj_out, T, H, H);
+      ops::cuda::residual_add(gpu_arena_.x, gpu_arena_.proj_out, gpu_arena_.x, th);
+
+      ops::cuda::rmsnorm(gpu_arena_.x,
+                         lw.post_attention_layernorm,
+                         gpu_arena_.h,
+                         T,
+                         H,
+                         config_.rms_norm_eps);
+      ops::cuda::matmul(gpu_arena_.h, lw.gate_proj, gpu_arena_.gate, T, I, H);
+      ops::cuda::matmul(gpu_arena_.h, lw.up_proj, gpu_arena_.up, T, I, H);
+      ops::cuda::swiglu(gpu_arena_.gate, gpu_arena_.up, gpu_arena_.gate, ti);
+      ops::cuda::matmul(gpu_arena_.gate, lw.down_proj, gpu_arena_.proj_out, T, H, I);
+      ops::cuda::residual_add(gpu_arena_.x, gpu_arena_.proj_out, gpu_arena_.x, th);
+    }
+
+    ops::cuda::rmsnorm(
+        gpu_arena_.x, gpu_weights_.final_norm, gpu_arena_.h, T, H, config_.rms_norm_eps);
+  }
   const float* last_h =
       gpu_arena_.h + static_cast<std::size_t>(T - 1) * static_cast<std::size_t>(H);
   ops::cuda::matmul(last_h, gpu_weights_.lm_head, gpu_arena_.logits, 1, V, H);
@@ -878,67 +959,151 @@ const float* LlamaModel::forward_cached_cuda_f16(const std::int32_t* tokens,
                                   V,
                                   H);
 
-  for (int layer = 0; layer < config_.num_hidden_layers; ++layer) {
-    const auto& lw = gpu_weights_f16_.layers[static_cast<std::size_t>(layer)];
-
+  if (use_fusion_) {
+    const int n_layers = config_.num_hidden_layers;
     ops::cuda::rmsnorm_f16(gpu_arena_f16_.x,
-                           lw.input_layernorm,
+                           gpu_weights_f16_.layers[0].input_layernorm,
                            gpu_arena_f16_.h,
                            T,
                            H,
                            config_.rms_norm_eps);
-    ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.q_proj, gpu_arena_f16_.q, T, H, H);
-    ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.k_proj, gpu_arena_f16_.k, T, kv_dim, H);
-    ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.v_proj, gpu_arena_f16_.v, T, kv_dim, H);
-    ops::cuda::rope_f16(gpu_arena_f16_.q,
-                        gpu_arena_f16_.k,
-                        T,
-                        n_heads,
-                        n_kv_heads,
-                        head_dim,
-                        /*pos_offset=*/pos,
-                        config_.rope_theta);
 
-    kv_cache_.append_f16(layer, gpu_arena_f16_.k, gpu_arena_f16_.v, pos, T);
+    for (int layer = 0; layer < n_layers; ++layer) {
+      const auto& lw = gpu_weights_f16_.layers[static_cast<std::size_t>(layer)];
 
-    ops::cuda::causal_gqa_attention_f16(gpu_arena_f16_.q,
-                                        kv_cache_.k_layer_f16(layer),
-                                        kv_cache_.v_layer_f16(layer),
-                                        gpu_arena_f16_.attn_out,
-                                        gpu_arena_f16_.attn_scores,
-                                        /*q_len=*/T,
-                                        /*kv_len=*/kv_len,
-                                        /*max_kv_stride=*/gpu_arena_f16_.max_seq_len(),
-                                        n_heads,
-                                        n_kv_heads,
-                                        head_dim,
-                                        /*pos_offset=*/pos);
-    ops::cuda::matmul_f16(
-        gpu_arena_f16_.attn_out, lw.o_proj, gpu_arena_f16_.proj_out, T, H, H);
-    ops::cuda::residual_add_f16(
-        gpu_arena_f16_.x, gpu_arena_f16_.proj_out, gpu_arena_f16_.x, th);
+      ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.q_proj, gpu_arena_f16_.q, T, H, H);
+      ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.k_proj, gpu_arena_f16_.k, T, kv_dim, H);
+      ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.v_proj, gpu_arena_f16_.v, T, kv_dim, H);
+      ops::cuda::fused_rope_kv_append_f16(gpu_arena_f16_.q,
+                                          gpu_arena_f16_.k,
+                                          gpu_arena_f16_.v,
+                                          kv_cache_.k_layer_f16(layer),
+                                          kv_cache_.v_layer_f16(layer),
+                                          T,
+                                          n_heads,
+                                          n_kv_heads,
+                                          head_dim,
+                                          /*pos_offset=*/pos,
+                                          config_.rope_theta);
+
+      if (T == 1) {
+        ops::cuda::gqa_decode_attention_f16(gpu_arena_f16_.q,
+                                            kv_cache_.k_layer_f16(layer),
+                                            kv_cache_.v_layer_f16(layer),
+                                            gpu_arena_f16_.attn_out,
+                                            kv_len,
+                                            n_heads,
+                                            n_kv_heads,
+                                            head_dim);
+      } else {
+        ops::cuda::causal_gqa_attention_f16(gpu_arena_f16_.q,
+                                            kv_cache_.k_layer_f16(layer),
+                                            kv_cache_.v_layer_f16(layer),
+                                            gpu_arena_f16_.attn_out,
+                                            gpu_arena_f16_.attn_scores,
+                                            /*q_len=*/T,
+                                            /*kv_len=*/kv_len,
+                                            /*max_kv_stride=*/gpu_arena_f16_.max_seq_len(),
+                                            n_heads,
+                                            n_kv_heads,
+                                            head_dim,
+                                            /*pos_offset=*/pos);
+      }
+
+      ops::cuda::matmul_f16(
+          gpu_arena_f16_.attn_out, lw.o_proj, gpu_arena_f16_.proj_out, T, H, H);
+      ops::cuda::fused_residual_rmsnorm_f16(gpu_arena_f16_.x,
+                                            gpu_arena_f16_.proj_out,
+                                            lw.post_attention_layernorm,
+                                            gpu_arena_f16_.h,
+                                            T,
+                                            H,
+                                            config_.rms_norm_eps);
+
+      ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.gate_proj, gpu_arena_f16_.gate, T, I, H);
+      ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.up_proj, gpu_arena_f16_.up, T, I, H);
+      ops::cuda::fused_swiglu_f16(
+          gpu_arena_f16_.gate, gpu_arena_f16_.up, gpu_arena_f16_.gate, ti);
+      ops::cuda::matmul_f16(
+          gpu_arena_f16_.gate, lw.down_proj, gpu_arena_f16_.proj_out, T, H, I);
+
+      const std::uint16_t* next_norm =
+          (layer + 1 < n_layers)
+              ? gpu_weights_f16_.layers[static_cast<std::size_t>(layer + 1)]
+                    .input_layernorm
+              : gpu_weights_f16_.final_norm;
+      ops::cuda::fused_residual_rmsnorm_f16(gpu_arena_f16_.x,
+                                            gpu_arena_f16_.proj_out,
+                                            next_norm,
+                                            gpu_arena_f16_.h,
+                                            T,
+                                            H,
+                                            config_.rms_norm_eps);
+    }
+  } else {
+    for (int layer = 0; layer < config_.num_hidden_layers; ++layer) {
+      const auto& lw = gpu_weights_f16_.layers[static_cast<std::size_t>(layer)];
+
+      ops::cuda::rmsnorm_f16(gpu_arena_f16_.x,
+                             lw.input_layernorm,
+                             gpu_arena_f16_.h,
+                             T,
+                             H,
+                             config_.rms_norm_eps);
+      ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.q_proj, gpu_arena_f16_.q, T, H, H);
+      ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.k_proj, gpu_arena_f16_.k, T, kv_dim, H);
+      ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.v_proj, gpu_arena_f16_.v, T, kv_dim, H);
+      ops::cuda::rope_f16(gpu_arena_f16_.q,
+                          gpu_arena_f16_.k,
+                          T,
+                          n_heads,
+                          n_kv_heads,
+                          head_dim,
+                          /*pos_offset=*/pos,
+                          config_.rope_theta);
+
+      kv_cache_.append_f16(layer, gpu_arena_f16_.k, gpu_arena_f16_.v, pos, T);
+
+      ops::cuda::causal_gqa_attention_f16(gpu_arena_f16_.q,
+                                          kv_cache_.k_layer_f16(layer),
+                                          kv_cache_.v_layer_f16(layer),
+                                          gpu_arena_f16_.attn_out,
+                                          gpu_arena_f16_.attn_scores,
+                                          /*q_len=*/T,
+                                          /*kv_len=*/kv_len,
+                                          /*max_kv_stride=*/gpu_arena_f16_.max_seq_len(),
+                                          n_heads,
+                                          n_kv_heads,
+                                          head_dim,
+                                          /*pos_offset=*/pos);
+      ops::cuda::matmul_f16(
+          gpu_arena_f16_.attn_out, lw.o_proj, gpu_arena_f16_.proj_out, T, H, H);
+      ops::cuda::residual_add_f16(
+          gpu_arena_f16_.x, gpu_arena_f16_.proj_out, gpu_arena_f16_.x, th);
+
+      ops::cuda::rmsnorm_f16(gpu_arena_f16_.x,
+                             lw.post_attention_layernorm,
+                             gpu_arena_f16_.h,
+                             T,
+                             H,
+                             config_.rms_norm_eps);
+      ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.gate_proj, gpu_arena_f16_.gate, T, I, H);
+      ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.up_proj, gpu_arena_f16_.up, T, I, H);
+      ops::cuda::swiglu_f16(
+          gpu_arena_f16_.gate, gpu_arena_f16_.up, gpu_arena_f16_.gate, ti);
+      ops::cuda::matmul_f16(
+          gpu_arena_f16_.gate, lw.down_proj, gpu_arena_f16_.proj_out, T, H, I);
+      ops::cuda::residual_add_f16(
+          gpu_arena_f16_.x, gpu_arena_f16_.proj_out, gpu_arena_f16_.x, th);
+    }
 
     ops::cuda::rmsnorm_f16(gpu_arena_f16_.x,
-                           lw.post_attention_layernorm,
+                           gpu_weights_f16_.final_norm,
                            gpu_arena_f16_.h,
                            T,
                            H,
                            config_.rms_norm_eps);
-    ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.gate_proj, gpu_arena_f16_.gate, T, I, H);
-    ops::cuda::matmul_f16(gpu_arena_f16_.h, lw.up_proj, gpu_arena_f16_.up, T, I, H);
-    ops::cuda::swiglu_f16(gpu_arena_f16_.gate, gpu_arena_f16_.up, gpu_arena_f16_.gate, ti);
-    ops::cuda::matmul_f16(
-        gpu_arena_f16_.gate, lw.down_proj, gpu_arena_f16_.proj_out, T, H, I);
-    ops::cuda::residual_add_f16(
-        gpu_arena_f16_.x, gpu_arena_f16_.proj_out, gpu_arena_f16_.x, th);
   }
-
-  ops::cuda::rmsnorm_f16(gpu_arena_f16_.x,
-                         gpu_weights_f16_.final_norm,
-                         gpu_arena_f16_.h,
-                         T,
-                         H,
-                         config_.rms_norm_eps);
   const std::uint16_t* last_h =
       gpu_arena_f16_.h + static_cast<std::size_t>(T - 1) * static_cast<std::size_t>(H);
   ops::cuda::matmul_f16_to_f32(
