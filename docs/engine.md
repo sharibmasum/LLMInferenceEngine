@@ -59,7 +59,11 @@ This is my living engineering reference for the inference engine. I update it in
 
 ## 4. Quantization Format (`.q8`) & Kernels
 
-*I'll document the finalized `.q8` binary layout, per-row scale handling, and W8A16/`__dp4a` kernel designs here in Phase 3b (`ENG-20`–`ENG-21`).*
+- **Binary layout (`ENG-20`, `scripts/quantize_int8.py` & `src/core/q8_loader.hpp/.cpp`):**
+  - Self-describing little-endian `mmap`-friendly format: 8-byte magic `"LLMQ8\0\0\0"`, `uint32_t` version (`1`), `uint64_t` UTF-8 JSON header length, embedded `ModelConfig` + tensor directory (`dtype`, `shape`, `data_offset`, `data_bytes`, `scale_offset`, `scale_bytes`), zero-padded to **64-byte alignment** for every tensor payload and per-row FP32 scale vector.
+  - Quantizes all 7 linear projections per layer (`q, k, v, o, gate, up, down`) using symmetric per-output-row INT8 (`scale[r] = max_c(|W[r,c]|) / 127.0f`, `1.0f` for all-zero rows; `W_q = clamp(round(W / scale), -127, 127)`), while keeping norms, embeddings, and `lm_head` in `F16` by default (with `--quantize-lm-head` and `--non-quant-dtype f32` flags for ablation).
+  - Verified on `tests/fixtures/tiny_llama/model.q8` (`419.3 KiB` FP32 → `147.5 KiB` `.q8`, worst max abs err `8.66e-4`, mean RMSE `3.01e-4`, 64-byte virtual-address alignment + exact per-row error bound `<= 0.5 * scale[r]` asserted in `test_q8_loader`).
+- *I'll document the custom CUDA W8A16 / optional `__dp4a` INT8 GEMV kernel designs here in `ENG-21`.*
 
 ---
 

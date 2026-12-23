@@ -33,6 +33,18 @@ target_compile_definitions(test_safetensors PRIVATE
 )
 gtest_discover_tests(test_safetensors)
 
+add_executable(test_q8_loader
+  test_q8_loader.cpp
+)
+target_link_libraries(test_q8_loader PRIVATE
+  llm_core
+  GTest::gtest_main
+)
+target_compile_definitions(test_q8_loader PRIVATE
+  LLM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+gtest_discover_tests(test_q8_loader)
+
 add_executable(test_cpu_ops
   test_cpu_ops.cpp
 )

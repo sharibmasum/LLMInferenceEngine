@@ -77,6 +77,7 @@ add_library(llm_core STATIC
   src/core/json.cpp
   src/core/config.cpp
   src/core/safetensors.cpp
+  src/core/q8_loader.cpp
   src/core/tokenizer.cpp
 )
 target_link_libraries(llm_core PUBLIC llm_project_options)
