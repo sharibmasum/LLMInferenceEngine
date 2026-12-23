@@ -22,7 +22,7 @@ This is my living engineering reference for the inference engine. I update it in
 | Full CPU FP32 forward pass | PyTorch FP32 | `<= 1e-4` | Verified on tiny fixture (`7.15e-7`, `ENG-07`) |
 | Full GPU FP32 forward pass | PyTorch FP32 | `<= 1e-3` | Verified on T4 (`TinyLlama-1.1B`: `3.71e-5`, cos `1.00000000`, `ENG-10`) |
 | KV-cached greedy decode (128 tok) | Phase 1 uncached | 100% token-identical | Verified on CPU (`<= 1e-5`) & T4 GPU (`TinyLlama-1.1B`: 128/128 identical, `ENG-12`) |
-| GPU FP16 forward pass | Engine FP32 | `<= 5e-3` | Pending (`ENG-16`) |
+| GPU FP16 forward pass | Engine FP32 | `<= 5e-3` (tiny) / cos `~1.0` (22L) | Verified on T4 (tiny `< 5e-3`; `TinyLlama-1.1B`: mean err `2.52e-3`, cos `0.99999981`, 5/5 top-5, 64/64 KV parity, `ENG-16`) |
 | GPU INT8 (`.q8`) GEMV | Exact dequant FP32 | `<= 1e-4` + WikiText-2 PPL | Pending (`ENG-21`/`22`) |
 
 ---
@@ -54,6 +54,7 @@ This is my living engineering reference for the inference engine. I update it in
     - `fused_swiglu`: 128-bit `float4` (`4× fp32` / `8× fp16`) vectorized `silu(gate) * up`.
     - `gqa_decode_attention`: 1 CTA (`4` warps) per Q head using online FlashDecoding-style per-warp softmax over `[0, kv_len)` in registers + 4-warp shared-memory merge, eliminating global `attn_scores` traffic completely.
     - **Launch count reduction (22-layer `TinyLlama-1.1B` decode step):** reduced from **`355` launches/token** (`16/layer × 22 + 3`) down to **`267` launches/token** (`12/layer × 22 + 3`) — **88 fewer kernel launches/token (-24.8%)**, toggleable via `--no-fusion` for ablation.
+  - **Verified on NVIDIA Tesla T4 (driver `580.82.07`, `nvcc 13.0`, `sm_75`):** `68/68` CTest cases pass; `compute-sanitizer` reports `0` leaks, `0` errors, and `0` racecheck hazards across `test_fp16_parity`, `test_gemv`, `test_gemm`, and `test_fused_ops`; standalone FP16 GEMV sustains `71.9%–87.0%` of T4 peak (`230.0–278.4 GB/s`, `lm_head` `267.13 GB/s` = `83.48%`); `TinyLlama-1.1B` FP16 halves weight VRAM (`2098.18 MiB`), matches FP32 with cosine similarity `0.99999981` (5/5 top-5 match, `64/64` KV parity), and decodes at **`101.39 tok/s`** median (`p95 = 101.79 tok/s`, `209.94 GB/s` = `65.61%` peak, `6.34×` over Phase 2 FP32 and `+10.2%` faster than `--use-cublas` at `91.97 tok/s`), recorded in `bench/results/t4_phase3a_fp16.csv`.
 
 ---
 
