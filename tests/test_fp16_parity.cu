@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -67,34 +68,42 @@ TEST(Fp16ParityTest, CoreOpsMatchFp32WithinTolerance) {
   const auto h_w_f16 = to_f16_vec(h_w);
   const auto h_norm_f16 = to_f16_vec(h_norm);
 
-  ops::cuda::DeviceBuffer<float> d_x32(h_x.size());
-  ops::cuda::DeviceBuffer<float> d_w32(h_w.size());
-  ops::cuda::DeviceBuffer<float> d_norm32(h_norm.size());
-  ops::cuda::DeviceBuffer<float> d_out32(h_x.size());
-  ops::cuda::DeviceBuffer<float> d_y32(static_cast<std::size_t>(T * N));
+  const std::size_t tn = static_cast<std::size_t>(T * N);
+  ops::cuda::DeviceBuffer d_x32(h_x.size() * sizeof(float));
+  ops::cuda::DeviceBuffer d_w32(h_w.size() * sizeof(float));
+  ops::cuda::DeviceBuffer d_norm32(h_norm.size() * sizeof(float));
+  ops::cuda::DeviceBuffer d_out32(h_x.size() * sizeof(float));
+  ops::cuda::DeviceBuffer d_y32(tn * sizeof(float));
 
-  ops::cuda::DeviceBuffer<std::uint16_t> d_x16(h_x_f16.size());
-  ops::cuda::DeviceBuffer<std::uint16_t> d_w16(h_w_f16.size());
-  ops::cuda::DeviceBuffer<std::uint16_t> d_norm16(h_norm_f16.size());
-  ops::cuda::DeviceBuffer<std::uint16_t> d_out16(h_x_f16.size());
-  ops::cuda::DeviceBuffer<std::uint16_t> d_y16(static_cast<std::size_t>(T * N));
-  ops::cuda::DeviceBuffer<float> d_y16_f32(static_cast<std::size_t>(T * N));
+  ops::cuda::DeviceBuffer d_x16(h_x_f16.size() * sizeof(std::uint16_t));
+  ops::cuda::DeviceBuffer d_w16(h_w_f16.size() * sizeof(std::uint16_t));
+  ops::cuda::DeviceBuffer d_norm16(h_norm_f16.size() * sizeof(std::uint16_t));
+  ops::cuda::DeviceBuffer d_out16(h_x_f16.size() * sizeof(std::uint16_t));
+  ops::cuda::DeviceBuffer d_y16(tn * sizeof(std::uint16_t));
+  ops::cuda::DeviceBuffer d_y16_f32(tn * sizeof(float));
 
-  d_x32.copy_from_host(h_x.data(), h_x.size());
-  d_w32.copy_from_host(h_w.data(), h_w.size());
-  d_norm32.copy_from_host(h_norm.data(), h_norm.size());
-  d_x16.copy_from_host(h_x_f16.data(), h_x_f16.size());
-  d_w16.copy_from_host(h_w_f16.data(), h_w_f16.size());
-  d_norm16.copy_from_host(h_norm_f16.data(), h_norm_f16.size());
+  d_x32.copy_from_host(h_x.data(), d_x32.nbytes());
+  d_w32.copy_from_host(h_w.data(), d_w32.nbytes());
+  d_norm32.copy_from_host(h_norm.data(), d_norm32.nbytes());
+  d_x16.copy_from_host(h_x_f16.data(), d_x16.nbytes());
+  d_w16.copy_from_host(h_w_f16.data(), d_w16.nbytes());
+  d_norm16.copy_from_host(h_norm_f16.data(), d_norm16.nbytes());
 
   // RMSNorm parity
-  ops::cuda::rmsnorm(d_x32.data(), d_norm32.data(), d_out32.data(), T, H, 1e-5f);
-  ops::cuda::rmsnorm_f16(d_x16.data(), d_norm16.data(), d_out16.data(), T, H, 1e-5f);
+  ops::cuda::rmsnorm(
+      d_x32.as<float>(), d_norm32.as<float>(), d_out32.as<float>(), T, H, 1e-5f);
+  ops::cuda::rmsnorm_f16(d_x16.as<std::uint16_t>(),
+                         d_norm16.as<std::uint16_t>(),
+                         d_out16.as<std::uint16_t>(),
+                         T,
+                         H,
+                         1e-5f);
+  CUDA_CHECK(cudaDeviceSynchronize());
 
   std::vector<float> ref_norm(h_x.size());
   std::vector<std::uint16_t> act_norm_bits(h_x.size());
-  d_out32.copy_to_host(ref_norm.data(), ref_norm.size());
-  d_out16.copy_to_host(act_norm_bits.data(), act_norm_bits.size());
+  d_out32.copy_to_host(ref_norm.data(), d_out32.nbytes());
+  d_out16.copy_to_host(act_norm_bits.data(), d_out16.nbytes());
   const auto act_norm = from_f16_vec(act_norm_bits);
   float max_norm_err = 0.0f;
   for (std::size_t i = 0; i < ref_norm.size(); ++i) {
@@ -103,16 +112,28 @@ TEST(Fp16ParityTest, CoreOpsMatchFp32WithinTolerance) {
   EXPECT_LE(max_norm_err, 5e-3f);
 
   // MatMul FP16->FP16 and FP16->FP32 parity
-  ops::cuda::matmul(d_out32.data(), d_w32.data(), d_y32.data(), T, N, H);
-  ops::cuda::matmul_f16(d_out16.data(), d_w16.data(), d_y16.data(), T, N, H);
-  ops::cuda::matmul_f16_to_f32(d_out16.data(), d_w16.data(), d_y16_f32.data(), T, N, H);
+  ops::cuda::matmul(
+      d_out32.as<float>(), d_w32.as<float>(), d_y32.as<float>(), T, N, H);
+  ops::cuda::matmul_f16(d_out16.as<std::uint16_t>(),
+                        d_w16.as<std::uint16_t>(),
+                        d_y16.as<std::uint16_t>(),
+                        T,
+                        N,
+                        H);
+  ops::cuda::matmul_f16_to_f32(d_out16.as<std::uint16_t>(),
+                               d_w16.as<std::uint16_t>(),
+                               d_y16_f32.as<float>(),
+                               T,
+                               N,
+                               H);
+  CUDA_CHECK(cudaDeviceSynchronize());
 
-  std::vector<float> ref_y(static_cast<std::size_t>(T * N));
-  std::vector<std::uint16_t> act_y16_bits(static_cast<std::size_t>(T * N));
-  std::vector<float> act_y32(static_cast<std::size_t>(T * N));
-  d_y32.copy_to_host(ref_y.data(), ref_y.size());
-  d_y16.copy_to_host(act_y16_bits.data(), act_y16_bits.size());
-  d_y16_f32.copy_to_host(act_y32.data(), act_y32.size());
+  std::vector<float> ref_y(tn);
+  std::vector<std::uint16_t> act_y16_bits(tn);
+  std::vector<float> act_y32(tn);
+  d_y32.copy_to_host(ref_y.data(), d_y32.nbytes());
+  d_y16.copy_to_host(act_y16_bits.data(), d_y16.nbytes());
+  d_y16_f32.copy_to_host(act_y32.data(), d_y16_f32.nbytes());
   const auto act_y16 = from_f16_vec(act_y16_bits);
 
   float max_y16_err = 0.0f;
@@ -135,7 +156,6 @@ TEST(Fp16ParityTest, TinyLlamaForwardAndKvCacheMatchFp32AndHalveVram) {
       LlamaModel::load(model_dir, /*max_seq_len=*/160, Backend::CUDA, Precision::FP16);
 
   EXPECT_EQ(fp16_model.precision(), Precision::FP16);
-  // FP16 weight slab and KV cache should be roughly half the FP32 sizes
   EXPECT_LT(fp16_model.gpu_weight_bytes(), fp32_model.gpu_weight_bytes() * 6 / 10);
   EXPECT_EQ(fp16_model.kv_cache_bytes() * 2u, fp32_model.kv_cache_bytes());
 

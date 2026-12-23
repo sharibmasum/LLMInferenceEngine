@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 
@@ -32,16 +33,17 @@ void check_gemv_shape(int N, int K) {
   ops::cpu::matmul(h_x.data(), h_w.data(), ref_f32.data(), 1, N, K);
 
   // FP32 GEMV
-  ops::cuda::DeviceBuffer<float> d_x32(h_x.size());
-  ops::cuda::DeviceBuffer<float> d_w32(h_w.size());
-  ops::cuda::DeviceBuffer<float> d_y32(static_cast<std::size_t>(N));
-  d_x32.copy_from_host(h_x.data(), h_x.size());
-  d_w32.copy_from_host(h_w.data(), h_w.size());
+  ops::cuda::DeviceBuffer d_x32(h_x.size() * sizeof(float));
+  ops::cuda::DeviceBuffer d_w32(h_w.size() * sizeof(float));
+  ops::cuda::DeviceBuffer d_y32(static_cast<std::size_t>(N) * sizeof(float));
+  d_x32.copy_from_host(h_x.data(), d_x32.nbytes());
+  d_w32.copy_from_host(h_w.data(), d_w32.nbytes());
 
-  ops::cuda::gemv_f32(d_x32.data(), d_w32.data(), d_y32.data(), N, K);
+  ops::cuda::gemv_f32(d_x32.as<float>(), d_w32.as<float>(), d_y32.as<float>(), N, K);
+  CUDA_CHECK(cudaDeviceSynchronize());
 
   std::vector<float> act_f32(static_cast<std::size_t>(N));
-  d_y32.copy_to_host(act_f32.data(), act_f32.size());
+  d_y32.copy_to_host(act_f32.data(), d_y32.nbytes());
 
   const float tol_f32 = (K >= 1024) ? 1e-4f : 1e-5f;
   float max_err_f32 = 0.0f;
@@ -62,27 +64,30 @@ void check_gemv_shape(int N, int K) {
     h_w16[i] = f32_to_f16(h_w[i]);
   }
 
-  ops::cuda::DeviceBuffer<std::uint16_t> d_x16(h_x16.size());
-  ops::cuda::DeviceBuffer<std::uint16_t> d_w16(h_w16.size());
-  ops::cuda::DeviceBuffer<std::uint16_t> d_y16(static_cast<std::size_t>(N));
-  ops::cuda::DeviceBuffer<float> d_y16_f32(static_cast<std::size_t>(N));
-  d_x16.copy_from_host(h_x16.data(), h_x16.size());
-  d_w16.copy_from_host(h_w16.data(), h_w16.size());
+  ops::cuda::DeviceBuffer d_x16(h_x16.size() * sizeof(std::uint16_t));
+  ops::cuda::DeviceBuffer d_w16(h_w16.size() * sizeof(std::uint16_t));
+  ops::cuda::DeviceBuffer d_y16(static_cast<std::size_t>(N) * sizeof(std::uint16_t));
+  ops::cuda::DeviceBuffer d_y16_f32(static_cast<std::size_t>(N) * sizeof(float));
+  d_x16.copy_from_host(h_x16.data(), d_x16.nbytes());
+  d_w16.copy_from_host(h_w16.data(), d_w16.nbytes());
 
-  ops::cuda::gemv_f16(d_x16.data(), d_w16.data(), d_y16.data(), N, K);
-  ops::cuda::gemv_f16_to_f32(d_x16.data(), d_w16.data(), d_y16_f32.data(), N, K);
+  ops::cuda::gemv_f16(
+      d_x16.as<std::uint16_t>(), d_w16.as<std::uint16_t>(), d_y16.as<std::uint16_t>(), N, K);
+  ops::cuda::gemv_f16_to_f32(
+      d_x16.as<std::uint16_t>(), d_w16.as<std::uint16_t>(), d_y16_f32.as<float>(), N, K);
+  CUDA_CHECK(cudaDeviceSynchronize());
 
   std::vector<std::uint16_t> act_y16_bits(static_cast<std::size_t>(N));
   std::vector<float> act_y16_f32(static_cast<std::size_t>(N));
-  d_y16.copy_to_host(act_y16_bits.data(), act_y16_bits.size());
-  d_y16_f32.copy_to_host(act_y16_f32.data(), act_y16_f32.size());
+  d_y16.copy_to_host(act_y16_bits.data(), d_y16.nbytes());
+  d_y16_f32.copy_to_host(act_y16_f32.data(), d_y16_f32.nbytes());
 
   float max_err_f16 = 0.0f;
   float max_err_f16_f32 = 0.0f;
   for (int n = 0; n < N; ++n) {
     const float r = ref_f32[static_cast<std::size_t>(n)];
-    max_err_f16 =
-        std::max(max_err_f16, std::fabs(f16_to_f32(act_y16_bits[static_cast<std::size_t>(n)]) - r));
+    max_err_f16 = std::max(
+        max_err_f16, std::fabs(f16_to_f32(act_y16_bits[static_cast<std::size_t>(n)]) - r));
     max_err_f16_f32 =
         std::max(max_err_f16_f32, std::fabs(act_y16_f32[static_cast<std::size_t>(n)] - r));
   }
