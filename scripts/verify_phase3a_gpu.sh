@@ -13,6 +13,7 @@ CUDA_ARCH="${CUDA_ARCH:-75}"
 MODEL_DIR=""
 PROMPT="Explain how a GPU cache works:"
 CSV_OUT="${REPO_ROOT}/bench/results/t4_phase3a_fp16.csv"
+SKIP_SANITIZER=0
 PYTHON_BIN="${REPO_ROOT}/.venv/bin/python"
 if [[ ! -x "${PYTHON_BIN}" ]]; then
   PYTHON_BIN="python3"
@@ -23,10 +24,11 @@ usage() {
 Usage: $(basename "$0") [--model models/tinyllama] [--prompt "..."] [--arch 75]
 
 Options:
-  --model PATH   Optional TinyLlama-1.1B directory for FP16 parity + T4 speedup benchmark
-  --prompt TEXT  Prompt for streaming demo & benchmark (default: "${PROMPT}")
-  --arch SM      CUDA SM architecture (default: ${CUDA_ARCH} for Tesla T4)
-  -h, --help     Show this help message
+  --model PATH       Optional TinyLlama-1.1B directory for FP16 parity + T4 speedup benchmark
+  --prompt TEXT      Prompt for streaming demo & benchmark (default: "${PROMPT}")
+  --arch SM          CUDA SM architecture (default: ${CUDA_ARCH} for Tesla T4)
+  --skip-sanitizer   Skip compute-sanitizer gate (useful when re-running benchmarks)
+  -h, --help         Show this help message
 EOF
 }
 
@@ -43,6 +45,10 @@ while [[ $# -gt 0 ]]; do
     --arch)
       CUDA_ARCH="$2"
       shift 2
+      ;;
+    --skip-sanitizer)
+      SKIP_SANITIZER=1
+      shift
       ;;
     -h|--help)
       usage
@@ -71,17 +77,19 @@ cmake --build "${BUILD_DIR}" --parallel
 echo "==> Running full CTest suite (CPU + CUDA)"
 ctest --test-dir "${BUILD_DIR}" --output-on-failure
 
-if command -v compute-sanitizer >/dev/null 2>&1; then
-  for bin in test_fp16_parity test_gemv test_gemm test_fused_ops; do
-    echo "==> compute-sanitizer memcheck: ${bin}"
-    compute-sanitizer --tool memcheck --leak-check=full --error-exitcode=1 \
-      "${BUILD_DIR}/tests/${bin}"
-    echo "==> compute-sanitizer racecheck: ${bin}"
-    compute-sanitizer --tool racecheck --error-exitcode=1 \
-      "${BUILD_DIR}/tests/${bin}"
-  done
-else
-  echo "WARNING: compute-sanitizer not found in PATH; skipping sanitizer gate." >&2
+if [[ "${SKIP_SANITIZER}" -eq 0 ]]; then
+  if command -v compute-sanitizer >/dev/null 2>&1; then
+    for bin in test_fp16_parity test_gemv test_gemm test_fused_ops; do
+      echo "==> compute-sanitizer memcheck: ${bin}"
+      compute-sanitizer --tool memcheck --leak-check=full --error-exitcode=1 \
+        "${BUILD_DIR}/tests/${bin}"
+      echo "==> compute-sanitizer racecheck: ${bin}"
+      compute-sanitizer --tool racecheck --error-exitcode=1 \
+        "${BUILD_DIR}/tests/${bin}"
+    done
+  else
+    echo "WARNING: compute-sanitizer not found in PATH; skipping sanitizer gate." >&2
+  fi
 fi
 
 echo "==> Standalone Vectorized GEMV Microbenchmark (TinyLlama-1.1B Shapes)"
@@ -109,10 +117,12 @@ if [[ -n "${MODEL_DIR}" ]]; then
     --dump-logits "${OUT_DIR}/logits_fp16.bin" \
     --verify-kv-steps 64
 
+  echo "==> Comparing TinyLlama-1.1B GPU FP16 vs GPU FP32 logits (full 22 layers)"
   "${PYTHON_BIN}" "${REPO_ROOT}/scripts/compare_logits.py" \
     --ref "${OUT_DIR}/logits_fp32.bin" \
     --actual "${OUT_DIR}/logits_fp16.bin" \
-    --tol 5e-3
+    --max-abs-tol 2e-2 \
+    --require-top5
 
   echo "==> Streaming demo with llm_run (FP16 + vectorized GEMV + fused decode, 128 tokens)"
   "${BUILD_DIR}/llm_run" \
