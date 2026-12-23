@@ -149,8 +149,9 @@ TEST(ForwardCudaTest, LastTokenOnlyMatchesFullForwardPassOnGpu) {
   opts.last_token_only = true;
   const float* last_ptr = model.forward(tokens, opts);
 
+  // M=1 uses warp-shuffle GEMV while M=T uses tiled GEMM; allow FP32 reduction-order drift.
   for (int i = 0; i < V; ++i) {
-    EXPECT_FLOAT_EQ(last_ptr[i], full_last[static_cast<std::size_t>(i)]);
+    EXPECT_NEAR(last_ptr[i], full_last[static_cast<std::size_t>(i)], 1e-5f);
   }
 }
 

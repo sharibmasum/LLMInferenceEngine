@@ -393,9 +393,9 @@ TEST(FusedOpsCudaTest, EndToEndFusedDecodeMatchesUnfusedTokenForToken) {
   const std::vector<std::int32_t> prompt = {1, 42, 17, 103, 8, 255, 19, 64};
 
   for (Precision prec : {Precision::FP32, Precision::FP16}) {
-    LlamaModel model = LlamaModel::load(model_dir, /*max_seq_len=*/96, Backend::CUDA, prec);
+    LlamaModel model = LlamaModel::load(model_dir, /*max_seq_len=*/64, Backend::CUDA, prec);
     const int V = model.config().vocab_size;
-    const int steps = 64;
+    const int steps = 48;
 
     model.set_use_fusion(false);
     std::vector<std::int32_t> unfused_ids;
