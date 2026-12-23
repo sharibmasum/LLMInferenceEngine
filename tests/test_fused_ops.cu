@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -63,28 +64,36 @@ TEST(FusedOpsCudaTest, FusedResidualRmsNormMatchesUnfusedFp32AndFp16) {
   }
 
   // FP32
-  ops::cuda::DeviceBuffer<float> d_x_ref(h_x.size());
-  ops::cuda::DeviceBuffer<float> d_x_fused(h_x.size());
-  ops::cuda::DeviceBuffer<float> d_r(h_r.size());
-  ops::cuda::DeviceBuffer<float> d_w(h_w.size());
-  ops::cuda::DeviceBuffer<float> d_out_ref(h_x.size());
-  ops::cuda::DeviceBuffer<float> d_out_fused(h_x.size());
-  d_x_ref.copy_from_host(h_x.data(), h_x.size());
-  d_x_fused.copy_from_host(h_x.data(), h_x.size());
-  d_r.copy_from_host(h_r.data(), h_r.size());
-  d_w.copy_from_host(h_w.data(), h_w.size());
+  ops::cuda::DeviceBuffer d_x_ref(h_x.size() * sizeof(float));
+  ops::cuda::DeviceBuffer d_x_fused(h_x.size() * sizeof(float));
+  ops::cuda::DeviceBuffer d_r(h_r.size() * sizeof(float));
+  ops::cuda::DeviceBuffer d_w(h_w.size() * sizeof(float));
+  ops::cuda::DeviceBuffer d_out_ref(h_x.size() * sizeof(float));
+  ops::cuda::DeviceBuffer d_out_fused(h_x.size() * sizeof(float));
+  d_x_ref.copy_from_host(h_x.data(), d_x_ref.nbytes());
+  d_x_fused.copy_from_host(h_x.data(), d_x_fused.nbytes());
+  d_r.copy_from_host(h_r.data(), d_r.nbytes());
+  d_w.copy_from_host(h_w.data(), d_w.nbytes());
 
-  ops::cuda::residual_add(d_x_ref.data(), d_r.data(), d_x_ref.data(), h_x.size());
-  ops::cuda::rmsnorm(d_x_ref.data(), d_w.data(), d_out_ref.data(), T, H, eps);
-  ops::cuda::fused_residual_rmsnorm_f32(
-      d_x_fused.data(), d_r.data(), d_w.data(), d_out_fused.data(), T, H, eps);
+  ops::cuda::residual_add(
+      d_x_ref.as<float>(), d_r.as<float>(), d_x_ref.as<float>(), h_x.size());
+  ops::cuda::rmsnorm(
+      d_x_ref.as<float>(), d_w.as<float>(), d_out_ref.as<float>(), T, H, eps);
+  ops::cuda::fused_residual_rmsnorm_f32(d_x_fused.as<float>(),
+                                        d_r.as<float>(),
+                                        d_w.as<float>(),
+                                        d_out_fused.as<float>(),
+                                        T,
+                                        H,
+                                        eps);
+  CUDA_CHECK(cudaDeviceSynchronize());
 
   std::vector<float> x_ref(h_x.size()), x_fused(h_x.size());
   std::vector<float> out_ref(h_x.size()), out_fused(h_x.size());
-  d_x_ref.copy_to_host(x_ref.data(), x_ref.size());
-  d_x_fused.copy_to_host(x_fused.data(), x_fused.size());
-  d_out_ref.copy_to_host(out_ref.data(), out_ref.size());
-  d_out_fused.copy_to_host(out_fused.data(), out_fused.size());
+  d_x_ref.copy_to_host(x_ref.data(), d_x_ref.nbytes());
+  d_x_fused.copy_to_host(x_fused.data(), d_x_fused.nbytes());
+  d_out_ref.copy_to_host(out_ref.data(), d_out_ref.nbytes());
+  d_out_fused.copy_to_host(out_fused.data(), d_out_fused.nbytes());
 
   for (std::size_t i = 0; i < h_x.size(); ++i) {
     EXPECT_NEAR(x_fused[i], x_ref[i], 1e-6f);
@@ -95,26 +104,39 @@ TEST(FusedOpsCudaTest, FusedResidualRmsNormMatchesUnfusedFp32AndFp16) {
   const auto h_x16 = to_f16(h_x);
   const auto h_r16 = to_f16(h_r);
   const auto h_w16 = to_f16(h_w);
-  ops::cuda::DeviceBuffer<std::uint16_t> d_x16_ref(h_x16.size());
-  ops::cuda::DeviceBuffer<std::uint16_t> d_x16_fused(h_x16.size());
-  ops::cuda::DeviceBuffer<std::uint16_t> d_r16(h_r16.size());
-  ops::cuda::DeviceBuffer<std::uint16_t> d_w16(h_w16.size());
-  ops::cuda::DeviceBuffer<std::uint16_t> d_o16_ref(h_x16.size());
-  ops::cuda::DeviceBuffer<std::uint16_t> d_o16_fused(h_x16.size());
-  d_x16_ref.copy_from_host(h_x16.data(), h_x16.size());
-  d_x16_fused.copy_from_host(h_x16.data(), h_x16.size());
-  d_r16.copy_from_host(h_r16.data(), h_r16.size());
-  d_w16.copy_from_host(h_w16.data(), h_w16.size());
+  ops::cuda::DeviceBuffer d_x16_ref(h_x16.size() * sizeof(std::uint16_t));
+  ops::cuda::DeviceBuffer d_x16_fused(h_x16.size() * sizeof(std::uint16_t));
+  ops::cuda::DeviceBuffer d_r16(h_r16.size() * sizeof(std::uint16_t));
+  ops::cuda::DeviceBuffer d_w16(h_w16.size() * sizeof(std::uint16_t));
+  ops::cuda::DeviceBuffer d_o16_ref(h_x16.size() * sizeof(std::uint16_t));
+  ops::cuda::DeviceBuffer d_o16_fused(h_x16.size() * sizeof(std::uint16_t));
+  d_x16_ref.copy_from_host(h_x16.data(), d_x16_ref.nbytes());
+  d_x16_fused.copy_from_host(h_x16.data(), d_x16_fused.nbytes());
+  d_r16.copy_from_host(h_r16.data(), d_r16.nbytes());
+  d_w16.copy_from_host(h_w16.data(), d_w16.nbytes());
 
-  ops::cuda::residual_add_f16(
-      d_x16_ref.data(), d_r16.data(), d_x16_ref.data(), h_x16.size());
-  ops::cuda::rmsnorm_f16(d_x16_ref.data(), d_w16.data(), d_o16_ref.data(), T, H, eps);
-  ops::cuda::fused_residual_rmsnorm_f16(
-      d_x16_fused.data(), d_r16.data(), d_w16.data(), d_o16_fused.data(), T, H, eps);
+  ops::cuda::residual_add_f16(d_x16_ref.as<std::uint16_t>(),
+                              d_r16.as<std::uint16_t>(),
+                              d_x16_ref.as<std::uint16_t>(),
+                              h_x16.size());
+  ops::cuda::rmsnorm_f16(d_x16_ref.as<std::uint16_t>(),
+                         d_w16.as<std::uint16_t>(),
+                         d_o16_ref.as<std::uint16_t>(),
+                         T,
+                         H,
+                         eps);
+  ops::cuda::fused_residual_rmsnorm_f16(d_x16_fused.as<std::uint16_t>(),
+                                        d_r16.as<std::uint16_t>(),
+                                        d_w16.as<std::uint16_t>(),
+                                        d_o16_fused.as<std::uint16_t>(),
+                                        T,
+                                        H,
+                                        eps);
+  CUDA_CHECK(cudaDeviceSynchronize());
 
   std::vector<std::uint16_t> o16_ref(h_x16.size()), o16_fused(h_x16.size());
-  d_o16_ref.copy_to_host(o16_ref.data(), o16_ref.size());
-  d_o16_fused.copy_to_host(o16_fused.data(), o16_fused.size());
+  d_o16_ref.copy_to_host(o16_ref.data(), d_o16_ref.nbytes());
+  d_o16_fused.copy_to_host(o16_fused.data(), d_o16_fused.nbytes());
   for (std::size_t i = 0; i < o16_ref.size(); ++i) {
     EXPECT_NEAR(f16_to_f32(o16_fused[i]), f16_to_f32(o16_ref[i]), 1e-3f);
   }
@@ -141,48 +163,65 @@ TEST(FusedOpsCudaTest, FusedRopeKvAppendAndSwigluMatchUnfused) {
     h_v[i] = std::sin(static_cast<float>(i) * 0.11f);
   }
 
-  // Unfused reference
-  ops::cuda::DeviceBuffer<float> d_q_ref(h_q.size()), d_q_fused(h_q.size());
-  ops::cuda::DeviceBuffer<float> d_k_in(h_k.size()), d_k_ref(h_k.size());
-  ops::cuda::DeviceBuffer<float> d_v_in(h_v.size());
-  ops::cuda::DeviceBuffer<float> d_kc_ref(static_cast<std::size_t>(max_seq * kv_dim));
-  ops::cuda::DeviceBuffer<float> d_vc_ref(static_cast<std::size_t>(max_seq * kv_dim));
-  ops::cuda::DeviceBuffer<float> d_kc_fused(static_cast<std::size_t>(max_seq * kv_dim));
-  ops::cuda::DeviceBuffer<float> d_vc_fused(static_cast<std::size_t>(max_seq * kv_dim));
+  const std::size_t cache_elems = static_cast<std::size_t>(max_seq * kv_dim);
+  ops::cuda::DeviceBuffer d_q_ref(h_q.size() * sizeof(float));
+  ops::cuda::DeviceBuffer d_q_fused(h_q.size() * sizeof(float));
+  ops::cuda::DeviceBuffer d_k_in(h_k.size() * sizeof(float));
+  ops::cuda::DeviceBuffer d_k_ref(h_k.size() * sizeof(float));
+  ops::cuda::DeviceBuffer d_v_in(h_v.size() * sizeof(float));
+  ops::cuda::DeviceBuffer d_kc_ref(cache_elems * sizeof(float));
+  ops::cuda::DeviceBuffer d_vc_ref(cache_elems * sizeof(float));
+  ops::cuda::DeviceBuffer d_kc_fused(cache_elems * sizeof(float));
+  ops::cuda::DeviceBuffer d_vc_fused(cache_elems * sizeof(float));
 
-  d_q_ref.copy_from_host(h_q.data(), h_q.size());
-  d_q_fused.copy_from_host(h_q.data(), h_q.size());
-  d_k_in.copy_from_host(h_k.data(), h_k.size());
-  d_k_ref.copy_from_host(h_k.data(), h_k.size());
-  d_v_in.copy_from_host(h_v.data(), h_v.size());
+  d_q_ref.copy_from_host(h_q.data(), d_q_ref.nbytes());
+  d_q_fused.copy_from_host(h_q.data(), d_q_fused.nbytes());
+  d_k_in.copy_from_host(h_k.data(), d_k_in.nbytes());
+  d_k_ref.copy_from_host(h_k.data(), d_k_ref.nbytes());
+  d_v_in.copy_from_host(h_v.data(), d_v_in.nbytes());
+  d_kc_ref.zero();
+  d_vc_ref.zero();
+  d_kc_fused.zero();
+  d_vc_fused.zero();
 
-  ops::cuda::rope(d_q_ref.data(), d_k_ref.data(), T, n_heads, n_kv_heads, head_dim, pos, theta);
-  ops::cuda::kv_cache_append(
-      d_k_ref.data(), d_v_in.data(), d_kc_ref.data(), d_vc_ref.data(), pos, T, kv_dim);
+  ops::cuda::rope(d_q_ref.as<float>(),
+                  d_k_ref.as<float>(),
+                  T,
+                  n_heads,
+                  n_kv_heads,
+                  head_dim,
+                  pos,
+                  theta);
+  ops::cuda::kv_cache_append(d_k_ref.as<float>(),
+                             d_v_in.as<float>(),
+                             d_kc_ref.as<float>(),
+                             d_vc_ref.as<float>(),
+                             pos,
+                             T,
+                             kv_dim);
 
-  ops::cuda::fused_rope_kv_append_f32(d_q_fused.data(),
-                                      d_k_in.data(),
-                                      d_v_in.data(),
-                                      d_kc_fused.data(),
-                                      d_vc_fused.data(),
+  ops::cuda::fused_rope_kv_append_f32(d_q_fused.as<float>(),
+                                      d_k_in.as<float>(),
+                                      d_v_in.as<float>(),
+                                      d_kc_fused.as<float>(),
+                                      d_vc_fused.as<float>(),
                                       T,
                                       n_heads,
                                       n_kv_heads,
                                       head_dim,
                                       pos,
                                       theta);
+  CUDA_CHECK(cudaDeviceSynchronize());
 
   std::vector<float> q_ref(h_q.size()), q_fused(h_q.size());
-  std::vector<float> kc_ref(static_cast<std::size_t>(max_seq * kv_dim));
-  std::vector<float> vc_ref(static_cast<std::size_t>(max_seq * kv_dim));
-  std::vector<float> kc_fused(static_cast<std::size_t>(max_seq * kv_dim));
-  std::vector<float> vc_fused(static_cast<std::size_t>(max_seq * kv_dim));
-  d_q_ref.copy_to_host(q_ref.data(), q_ref.size());
-  d_q_fused.copy_to_host(q_fused.data(), q_fused.size());
-  d_kc_ref.copy_to_host(kc_ref.data(), kc_ref.size());
-  d_vc_ref.copy_to_host(vc_ref.data(), vc_ref.size());
-  d_kc_fused.copy_to_host(kc_fused.data(), kc_fused.size());
-  d_vc_fused.copy_to_host(vc_fused.data(), vc_fused.size());
+  std::vector<float> kc_ref(cache_elems), vc_ref(cache_elems);
+  std::vector<float> kc_fused(cache_elems), vc_fused(cache_elems);
+  d_q_ref.copy_to_host(q_ref.data(), d_q_ref.nbytes());
+  d_q_fused.copy_to_host(q_fused.data(), d_q_fused.nbytes());
+  d_kc_ref.copy_to_host(kc_ref.data(), d_kc_ref.nbytes());
+  d_vc_ref.copy_to_host(vc_ref.data(), d_vc_ref.nbytes());
+  d_kc_fused.copy_to_host(kc_fused.data(), d_kc_fused.nbytes());
+  d_vc_fused.copy_to_host(vc_fused.data(), d_vc_fused.nbytes());
 
   for (std::size_t i = 0; i < q_ref.size(); ++i) {
     EXPECT_FLOAT_EQ(q_fused[i], q_ref[i]);
@@ -201,28 +240,38 @@ TEST(FusedOpsCudaTest, FusedRopeKvAppendAndSwigluMatchUnfused) {
       g[i] = std::sin(static_cast<float>(i) * 0.13f) * 2.0f;
       u[i] = std::cos(static_cast<float>(i) * 0.17f);
     }
-    ops::cuda::DeviceBuffer<float> d_g(n), d_u(n), d_ref(n), d_act(n);
-    d_g.copy_from_host(g.data(), n);
-    d_u.copy_from_host(u.data(), n);
-    ops::cuda::swiglu(d_g.data(), d_u.data(), d_ref.data(), n);
-    ops::cuda::fused_swiglu_f32(d_g.data(), d_u.data(), d_act.data(), n);
+    ops::cuda::DeviceBuffer d_g(n * sizeof(float));
+    ops::cuda::DeviceBuffer d_u(n * sizeof(float));
+    ops::cuda::DeviceBuffer d_ref(n * sizeof(float));
+    ops::cuda::DeviceBuffer d_act(n * sizeof(float));
+    d_g.copy_from_host(g.data(), d_g.nbytes());
+    d_u.copy_from_host(u.data(), d_u.nbytes());
+    ops::cuda::swiglu(d_g.as<float>(), d_u.as<float>(), d_ref.as<float>(), n);
+    ops::cuda::fused_swiglu_f32(d_g.as<float>(), d_u.as<float>(), d_act.as<float>(), n);
+    CUDA_CHECK(cudaDeviceSynchronize());
     std::vector<float> ref(n), act(n);
-    d_ref.copy_to_host(ref.data(), n);
-    d_act.copy_to_host(act.data(), n);
+    d_ref.copy_to_host(ref.data(), d_ref.nbytes());
+    d_act.copy_to_host(act.data(), d_act.nbytes());
     for (std::size_t i = 0; i < n; ++i) {
       EXPECT_NEAR(act[i], ref[i], 1e-6f);
     }
 
     const auto g16 = to_f16(g);
     const auto u16 = to_f16(u);
-    ops::cuda::DeviceBuffer<std::uint16_t> d_g16(n), d_u16(n), d_ref16(n), d_act16(n);
-    d_g16.copy_from_host(g16.data(), n);
-    d_u16.copy_from_host(u16.data(), n);
-    ops::cuda::swiglu_f16(d_g16.data(), d_u16.data(), d_ref16.data(), n);
-    ops::cuda::fused_swiglu_f16(d_g16.data(), d_u16.data(), d_act16.data(), n);
+    ops::cuda::DeviceBuffer d_g16(n * sizeof(std::uint16_t));
+    ops::cuda::DeviceBuffer d_u16(n * sizeof(std::uint16_t));
+    ops::cuda::DeviceBuffer d_ref16(n * sizeof(std::uint16_t));
+    ops::cuda::DeviceBuffer d_act16(n * sizeof(std::uint16_t));
+    d_g16.copy_from_host(g16.data(), d_g16.nbytes());
+    d_u16.copy_from_host(u16.data(), d_u16.nbytes());
+    ops::cuda::swiglu_f16(
+        d_g16.as<std::uint16_t>(), d_u16.as<std::uint16_t>(), d_ref16.as<std::uint16_t>(), n);
+    ops::cuda::fused_swiglu_f16(
+        d_g16.as<std::uint16_t>(), d_u16.as<std::uint16_t>(), d_act16.as<std::uint16_t>(), n);
+    CUDA_CHECK(cudaDeviceSynchronize());
     std::vector<std::uint16_t> ref16(n), act16(n);
-    d_ref16.copy_to_host(ref16.data(), n);
-    d_act16.copy_to_host(act16.data(), n);
+    d_ref16.copy_to_host(ref16.data(), d_ref16.nbytes());
+    d_act16.copy_to_host(act16.data(), d_act16.nbytes());
     for (std::size_t i = 0; i < n; ++i) {
       EXPECT_EQ(act16[i], ref16[i]);
     }
@@ -248,18 +297,22 @@ TEST(FusedOpsCudaTest, WarpParallelDecodeGqaMatchesReferenceAcrossKvLengths) {
     }
 
     // FP32 decode attention vs causal_gqa_attention
-    ops::cuda::DeviceBuffer<float> d_q(h_q.size()), d_k(h_k.size()), d_v(h_v.size());
-    ops::cuda::DeviceBuffer<float> d_scores(static_cast<std::size_t>(n_heads * kv_len));
-    ops::cuda::DeviceBuffer<float> d_out_ref(h_q.size()), d_out_fast(h_q.size());
-    d_q.copy_from_host(h_q.data(), h_q.size());
-    d_k.copy_from_host(h_k.data(), h_k.size());
-    d_v.copy_from_host(h_v.data(), h_v.size());
+    ops::cuda::DeviceBuffer d_q(h_q.size() * sizeof(float));
+    ops::cuda::DeviceBuffer d_k(h_k.size() * sizeof(float));
+    ops::cuda::DeviceBuffer d_v(h_v.size() * sizeof(float));
+    ops::cuda::DeviceBuffer d_scores(static_cast<std::size_t>(n_heads * kv_len) *
+                                     sizeof(float));
+    ops::cuda::DeviceBuffer d_out_ref(h_q.size() * sizeof(float));
+    ops::cuda::DeviceBuffer d_out_fast(h_q.size() * sizeof(float));
+    d_q.copy_from_host(h_q.data(), d_q.nbytes());
+    d_k.copy_from_host(h_k.data(), d_k.nbytes());
+    d_v.copy_from_host(h_v.data(), d_v.nbytes());
 
-    ops::cuda::causal_gqa_attention(d_q.data(),
-                                    d_k.data(),
-                                    d_v.data(),
-                                    d_out_ref.data(),
-                                    d_scores.data(),
+    ops::cuda::causal_gqa_attention(d_q.as<float>(),
+                                    d_k.as<float>(),
+                                    d_v.as<float>(),
+                                    d_out_ref.as<float>(),
+                                    d_scores.as<float>(),
                                     /*q_len=*/1,
                                     kv_len,
                                     kv_len,
@@ -267,12 +320,19 @@ TEST(FusedOpsCudaTest, WarpParallelDecodeGqaMatchesReferenceAcrossKvLengths) {
                                     n_kv_heads,
                                     head_dim,
                                     /*pos_offset=*/kv_len - 1);
-    ops::cuda::gqa_decode_attention_f32(
-        d_q.data(), d_k.data(), d_v.data(), d_out_fast.data(), kv_len, n_heads, n_kv_heads, head_dim);
+    ops::cuda::gqa_decode_attention_f32(d_q.as<float>(),
+                                        d_k.as<float>(),
+                                        d_v.as<float>(),
+                                        d_out_fast.as<float>(),
+                                        kv_len,
+                                        n_heads,
+                                        n_kv_heads,
+                                        head_dim);
+    CUDA_CHECK(cudaDeviceSynchronize());
 
     std::vector<float> ref(h_q.size()), fast(h_q.size());
-    d_out_ref.copy_to_host(ref.data(), ref.size());
-    d_out_fast.copy_to_host(fast.data(), fast.size());
+    d_out_ref.copy_to_host(ref.data(), d_out_ref.nbytes());
+    d_out_fast.copy_to_host(fast.data(), d_out_fast.nbytes());
     float max_err = 0.0f;
     for (std::size_t i = 0; i < ref.size(); ++i) {
       max_err = std::max(max_err, std::fabs(fast[i] - ref[i]));
@@ -283,17 +343,20 @@ TEST(FusedOpsCudaTest, WarpParallelDecodeGqaMatchesReferenceAcrossKvLengths) {
     const auto h_q16 = to_f16(h_q);
     const auto h_k16 = to_f16(h_k);
     const auto h_v16 = to_f16(h_v);
-    ops::cuda::DeviceBuffer<std::uint16_t> d_q16(h_q16.size()), d_k16(h_k16.size()),
-        d_v16(h_v16.size()), d_o16_ref(h_q16.size()), d_o16_fast(h_q16.size());
-    d_q16.copy_from_host(h_q16.data(), h_q16.size());
-    d_k16.copy_from_host(h_k16.data(), h_k16.size());
-    d_v16.copy_from_host(h_v16.data(), h_v16.size());
+    ops::cuda::DeviceBuffer d_q16(h_q16.size() * sizeof(std::uint16_t));
+    ops::cuda::DeviceBuffer d_k16(h_k16.size() * sizeof(std::uint16_t));
+    ops::cuda::DeviceBuffer d_v16(h_v16.size() * sizeof(std::uint16_t));
+    ops::cuda::DeviceBuffer d_o16_ref(h_q16.size() * sizeof(std::uint16_t));
+    ops::cuda::DeviceBuffer d_o16_fast(h_q16.size() * sizeof(std::uint16_t));
+    d_q16.copy_from_host(h_q16.data(), d_q16.nbytes());
+    d_k16.copy_from_host(h_k16.data(), d_k16.nbytes());
+    d_v16.copy_from_host(h_v16.data(), d_v16.nbytes());
 
-    ops::cuda::causal_gqa_attention_f16(d_q16.data(),
-                                        d_k16.data(),
-                                        d_v16.data(),
-                                        d_o16_ref.data(),
-                                        d_scores.data(),
+    ops::cuda::causal_gqa_attention_f16(d_q16.as<std::uint16_t>(),
+                                        d_k16.as<std::uint16_t>(),
+                                        d_v16.as<std::uint16_t>(),
+                                        d_o16_ref.as<std::uint16_t>(),
+                                        d_scores.as<float>(),
                                         /*q_len=*/1,
                                         kv_len,
                                         kv_len,
@@ -301,18 +364,19 @@ TEST(FusedOpsCudaTest, WarpParallelDecodeGqaMatchesReferenceAcrossKvLengths) {
                                         n_kv_heads,
                                         head_dim,
                                         /*pos_offset=*/kv_len - 1);
-    ops::cuda::gqa_decode_attention_f16(d_q16.data(),
-                                        d_k16.data(),
-                                        d_v16.data(),
-                                        d_o16_fast.data(),
+    ops::cuda::gqa_decode_attention_f16(d_q16.as<std::uint16_t>(),
+                                        d_k16.as<std::uint16_t>(),
+                                        d_v16.as<std::uint16_t>(),
+                                        d_o16_fast.as<std::uint16_t>(),
                                         kv_len,
                                         n_heads,
                                         n_kv_heads,
                                         head_dim);
+    CUDA_CHECK(cudaDeviceSynchronize());
 
     std::vector<std::uint16_t> o16_ref(h_q16.size()), o16_fast(h_q16.size());
-    d_o16_ref.copy_to_host(o16_ref.data(), o16_ref.size());
-    d_o16_fast.copy_to_host(o16_fast.data(), o16_fast.size());
+    d_o16_ref.copy_to_host(o16_ref.data(), d_o16_ref.nbytes());
+    d_o16_fast.copy_to_host(o16_fast.data(), d_o16_fast.nbytes());
     const auto r16 = from_f16(o16_ref);
     const auto f16 = from_f16(o16_fast);
     float max_err16 = 0.0f;

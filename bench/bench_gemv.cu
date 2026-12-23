@@ -4,6 +4,7 @@
 
 #include <cuda_runtime.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <iomanip>
 #include <iostream>
@@ -21,24 +22,24 @@ struct BenchShape {
 };
 
 void bench_shape_f32(const BenchShape& s, int warmup, int iters) {
-  llm::ops::cuda::DeviceBuffer<float> d_x(static_cast<std::size_t>(s.K));
-  llm::ops::cuda::DeviceBuffer<float> d_w(static_cast<std::size_t>(s.N) *
-                                          static_cast<std::size_t>(s.K));
-  llm::ops::cuda::DeviceBuffer<float> d_y(static_cast<std::size_t>(s.N));
-  CUDA_CHECK(cudaMemset(d_x.data(), 0, static_cast<std::size_t>(s.K) * sizeof(float)));
-  CUDA_CHECK(cudaMemset(d_w.data(), 0,
-                        static_cast<std::size_t>(s.N) * static_cast<std::size_t>(s.K) *
-                            sizeof(float)));
+  llm::ops::cuda::DeviceBuffer d_x(static_cast<std::size_t>(s.K) * sizeof(float));
+  llm::ops::cuda::DeviceBuffer d_w(static_cast<std::size_t>(s.N) *
+                                   static_cast<std::size_t>(s.K) * sizeof(float));
+  llm::ops::cuda::DeviceBuffer d_y(static_cast<std::size_t>(s.N) * sizeof(float));
+  d_x.zero();
+  d_w.zero();
 
   for (int i = 0; i < warmup; ++i) {
-    llm::ops::cuda::gemv_f32(d_x.data(), d_w.data(), d_y.data(), s.N, s.K);
+    llm::ops::cuda::gemv_f32(
+        d_x.as<float>(), d_w.as<float>(), d_y.as<float>(), s.N, s.K);
   }
   CUDA_CHECK(cudaDeviceSynchronize());
 
   llm::ops::cuda::GpuEventTimer timer;
   timer.start();
   for (int i = 0; i < iters; ++i) {
-    llm::ops::cuda::gemv_f32(d_x.data(), d_w.data(), d_y.data(), s.N, s.K);
+    llm::ops::cuda::gemv_f32(
+        d_x.as<float>(), d_w.as<float>(), d_y.as<float>(), s.N, s.K);
   }
   const double avg_ms = static_cast<double>(timer.stop_ms()) / static_cast<double>(iters);
 
@@ -57,25 +58,33 @@ void bench_shape_f32(const BenchShape& s, int warmup, int iters) {
 }
 
 void bench_shape_f16(const BenchShape& s, int warmup, int iters) {
-  llm::ops::cuda::DeviceBuffer<std::uint16_t> d_x(static_cast<std::size_t>(s.K));
-  llm::ops::cuda::DeviceBuffer<std::uint16_t> d_w(static_cast<std::size_t>(s.N) *
-                                                  static_cast<std::size_t>(s.K));
-  llm::ops::cuda::DeviceBuffer<std::uint16_t> d_y(static_cast<std::size_t>(s.N));
-  CUDA_CHECK(
-      cudaMemset(d_x.data(), 0, static_cast<std::size_t>(s.K) * sizeof(std::uint16_t)));
-  CUDA_CHECK(cudaMemset(d_w.data(), 0,
-                        static_cast<std::size_t>(s.N) * static_cast<std::size_t>(s.K) *
-                            sizeof(std::uint16_t)));
+  llm::ops::cuda::DeviceBuffer d_x(static_cast<std::size_t>(s.K) *
+                                   sizeof(std::uint16_t));
+  llm::ops::cuda::DeviceBuffer d_w(static_cast<std::size_t>(s.N) *
+                                   static_cast<std::size_t>(s.K) *
+                                   sizeof(std::uint16_t));
+  llm::ops::cuda::DeviceBuffer d_y(static_cast<std::size_t>(s.N) *
+                                   sizeof(std::uint16_t));
+  d_x.zero();
+  d_w.zero();
 
   for (int i = 0; i < warmup; ++i) {
-    llm::ops::cuda::gemv_f16(d_x.data(), d_w.data(), d_y.data(), s.N, s.K);
+    llm::ops::cuda::gemv_f16(d_x.as<std::uint16_t>(),
+                             d_w.as<std::uint16_t>(),
+                             d_y.as<std::uint16_t>(),
+                             s.N,
+                             s.K);
   }
   CUDA_CHECK(cudaDeviceSynchronize());
 
   llm::ops::cuda::GpuEventTimer timer;
   timer.start();
   for (int i = 0; i < iters; ++i) {
-    llm::ops::cuda::gemv_f16(d_x.data(), d_w.data(), d_y.data(), s.N, s.K);
+    llm::ops::cuda::gemv_f16(d_x.as<std::uint16_t>(),
+                             d_w.as<std::uint16_t>(),
+                             d_y.as<std::uint16_t>(),
+                             s.N,
+                             s.K);
   }
   const double avg_ms = static_cast<double>(timer.stop_ms()) / static_cast<double>(iters);
 
