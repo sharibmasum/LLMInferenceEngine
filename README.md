@@ -47,7 +47,8 @@ HuggingFace .safetensors + config.json + tokenizer.json
 | **Phase 0** | Setup & Reference | CMake C++17/CUDA build, CPU-only GitHub Actions CI, synthetic 2-layer Llama fixture, PyTorch golden-logits exporter | Complete |
 | **Phase 1** | One Model, One Forward Pass | `config.json` + zero-copy `mmap` `.safetensors` loader, CPU FP32 ops & forward pass, naive CUDA FP32 kernels, PyTorch logit parity (`3.71e-5` max err on T4 `TinyLlama-1.1B`) | Complete |
 | **Phase 2** | Autoregressive Engine | Contiguous GPU KV cache (128/128 token parity on T4), standalone C++ BPE tokenizer (55/55 HF match), sampling (greedy/temp/top-k/top-p), streaming `llm_run` CLI, FP32 baseline (`15.99 tok/s`, `66.20 GB/s`) | Complete |
-| **Phase 3** | Fast Kernels, INT8 & Benchmarks | FP16 path, vectorized CUDA decode GEMV, tiled prefill GEMM, fused decode ops, per-channel INT8 `.q8` quantization + GEMV, WikiText-2 PPL eval, head-to-head `llama.cpp` benchmark + Nsight Compute analysis | Planned |
+| **Phase 3a** | FP16 & Custom CUDA Kernels | FP16 weights/KV (`2.08 GB` VRAM), 128-bit vectorized decode GEMV (`71.9%–87.0%` T4 peak), `64×64×16` tiled prefill GEMM, fused decode kernels (`355 → 267` launches/tok), **`101.39 tok/s`** (`6.34×` over Phase 2, **`+10.2%` over cuBLAS on decode**) | Complete |
+| **Phase 3b** | INT8, Perplexity & `llama.cpp` | Offline per-row INT8 `.q8` quantizer + `mmap` loader (`ENG-20` done), custom CUDA INT8 GEMV (`W8A16`), WikiText-2 PPL eval, head-to-head `llama.cpp` benchmark + Nsight Compute analysis | In Progress |
 | **Phase 4** | Stretch | Group-wise INT4 (`W4A16`), CUDA Graphs decode capture, batched decode / paged KV cache, `Llama-3.2-1B` / `Qwen2.5-1.5B` | Post-Phase 3 |
 
 ---
