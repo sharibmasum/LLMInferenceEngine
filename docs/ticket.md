@@ -310,10 +310,10 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 - **Priority:** P2 | **Area:** `QUANT` | **PRD Refs:** `FR-20`, Section 8.2 | **Depends On:** `ENG-16`
 - **Files:** `scripts/quantize_int8.py`, `src/core/q8_loader.hpp`, `src/core/q8_loader.cpp`, `tests/test_q8_loader.cpp`
 - **Tasks:**
-  - [ ] Implement `scripts/quantize_int8.py` implementing per-output-row symmetric INT8 quantization (`scale[r] = max(|W[r,:]|) / 127.0f`, `W_q = clamp(round(W / scale), -127, 127)`).
-  - [ ] Export the self-describing 64-byte aligned `.q8` binary format (`LLMQ8\0\0\0` magic, version, JSON header, tensor payloads + scales) defined in Section 8.2.
-  - [ ] Quantize all 7 linear projections per transformer layer (`q, k, v, o, gate, up, down`) to `Q8_0_ROW`, keeping RMSNorm weights, token embeddings, and LM head in `F16`/`F32` (with CLI flag to optionally quantize LM head for ablation).
-  - [ ] Implement C++ `mmap` `.q8` loader (`src/core/q8_loader.hpp/.cpp`) and unit tests verifying alignment, round-trip dequantization error, and metadata parsing in CPU CI.
+  - [x] Implement `scripts/quantize_int8.py` implementing per-output-row symmetric INT8 quantization (`scale[r] = max(|W[r,:]|) / 127.0f`, `W_q = clamp(round(W / scale), -127, 127)`).
+  - [x] Export the self-describing 64-byte aligned `.q8` binary format (`LLMQ8\0\0\0` magic, version, JSON header, tensor payloads + scales) defined in Section 8.2.
+  - [x] Quantize all 7 linear projections per transformer layer (`q, k, v, o, gate, up, down`) to `Q8_0_ROW`, keeping RMSNorm weights, token embeddings, and LM head in `F16`/`F32` (with CLI flag to optionally quantize LM head for ablation).
+  - [x] Implement C++ `mmap` `.q8` loader (`src/core/q8_loader.hpp/.cpp`) and unit tests verifying alignment, round-trip dequantization error, and metadata parsing in CPU CI.
 - **Acceptance Criteria:**
   - `TinyLlama-1.1B` `.q8` file size is `~1.1–1.2 GB` and loads cleanly via `mmap` in C++.
   - `test_q8_loader` passes in CPU CI.
