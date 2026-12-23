@@ -151,9 +151,9 @@ TEST(Fp16ParityTest, TinyLlamaForwardAndKvCacheMatchFp32AndHalveVram) {
       std::string(LLM_SOURCE_DIR) + "/tests/fixtures/tiny_llama";
 
   LlamaModel fp32_model =
-      LlamaModel::load(model_dir, /*max_seq_len=*/160, Backend::CUDA, Precision::FP32);
+      LlamaModel::load(model_dir, /*max_seq_len=*/64, Backend::CUDA, Precision::FP32);
   LlamaModel fp16_model =
-      LlamaModel::load(model_dir, /*max_seq_len=*/160, Backend::CUDA, Precision::FP16);
+      LlamaModel::load(model_dir, /*max_seq_len=*/64, Backend::CUDA, Precision::FP16);
 
   EXPECT_EQ(fp16_model.precision(), Precision::FP16);
   EXPECT_LT(fp16_model.gpu_weight_bytes(), fp32_model.gpu_weight_bytes() * 6 / 10);
@@ -174,8 +174,8 @@ TEST(Fp16ParityTest, TinyLlamaForwardAndKvCacheMatchFp32AndHalveVram) {
   EXPECT_LE(max_err, 5e-3f);
   EXPECT_EQ(argmax(fp16_logits, V), argmax(fp32_logits, V));
 
-  // Verify FP16 KV-cached prefill + decode matches FP16 uncached over 64 steps
-  const int steps = 64;
+  // Verify FP16 KV-cached prefill + decode matches FP16 uncached over 48 steps (within max_pos=64)
+  const int steps = 48;
   std::vector<std::int32_t> cached_ids;
   const float* cur_logits = fp16_model.prefill(prompt);
   std::int32_t tok = argmax(cur_logits, V);
