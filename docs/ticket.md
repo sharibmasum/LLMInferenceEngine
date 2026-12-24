@@ -41,7 +41,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 | **ENG-18** | `[x]` | Optimized Tiled/Warptiled Prefill GEMM + cuBLAS Ablation | M3a | P2 | OPS | FR-18, NFR-01 | ENG-16 |
 | **ENG-19** | `[x]` | Fused CUDA Decode Kernels & Warp-Parallel GQA | M3a | P2 | OPS | FR-19, NFR-01, NFR-03, NFR-09 | ENG-17 |
 | **ENG-20** | `[x]` | Offline Per-Channel INT8 Quantizer & `.q8` Loader | M3b | P2 | QUANT | FR-20 | ENG-16 |
-| **ENG-21** | `[ ]` | Custom CUDA INT8 GEMV (`W8A16` + Optional `__dp4a`) | M3b | P2 | QUANT | FR-21, NFR-01, NFR-03, NFR-06 | ENG-19, ENG-20 |
+| **ENG-21** | `[~]` | Custom CUDA INT8 GEMV (`W8A16` + Optional `__dp4a`) | M3b | P2 | QUANT | FR-21, NFR-01, NFR-03, NFR-06 | ENG-19, ENG-20 |
 | **ENG-22** | `[ ]` | WikiText-2 Perplexity & Token Agreement Evaluation | M3b | P2 | BENCH | FR-22, NFR-01 | ENG-21 |
 | **ENG-23** | `[ ]` | Unified Benchmark Harness, `llama.cpp` Comparison & Plots | M3b | P2 | BENCH | FR-23, NFR-05, NFR-08 | ENG-18, ENG-21 |
 | **ENG-24** | `[ ]` | Roofline Write-Up, Nsight Analysis & Reproducibility Docs | M3b | P2 | DOC | FR-24, NFR-08, NFR-09 | ENG-22, ENG-23 |
@@ -320,12 +320,12 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 
 ### ENG-21: Custom CUDA INT8 GEMV (`W8A16` + Optional `__dp4a`)
 - **Priority:** P2 | **Area:** `QUANT` | **PRD Refs:** `FR-21`, `NFR-01`, `NFR-03`, `NFR-06` | **Depends On:** `ENG-19`, `ENG-20`
-- **Files:** `src/ops/cuda/gemv_int8.cu`, `src/model/llama.cpp`, `tests/test_gemv_int8.cu`, `docs/engine.md`
+- **Files:** `src/ops/cuda/gemv_int8.cuh`, `src/ops/cuda/gemv_int8.cu`, `src/ops/cuda/arena.hpp`, `src/ops/cuda/arena.cu`, `src/model/llama.hpp`, `src/model/llama.cpp`, `src/cli/llm_forward.cpp`, `src/cli/llm_run.cpp`, `tests/test_gemv_int8.cu`, `bench/bench_gemv.cu`, `scripts/verify_phase3b_gpu.sh`, `docs/engine.md`
 - **Tasks:**
-  - [ ] Implement custom CUDA **W8A16 INT8 GEMV** kernel using packed 128-bit `int4` (`16× int8`) weight loads, on-the-fly dequantization, per-row scale multiply, and warp-shuffle FP32 accumulation.
-  - [ ] (Optional stretch within Phase 3b) Implement **`sm_75` `__dp4a` W8A8** variant (on-the-fly activation quantization + integer dot product) and benchmark vs. W8A16.
-  - [ ] Integrate `--precision int8` path into `LlamaModel` and `llm_run` (using dequant/GEMM for prefill and INT8 GEMV for decode).
-  - [ ] Unit-test against dequantized FP32 reference (`<= 1e-4` vs. exact dequantized matmul) and verify with `compute-sanitizer`.
+  - [x] Implement custom CUDA **W8A16 INT8 GEMV** kernel using packed 128-bit `int4` (`16× int8`) weight loads, on-the-fly dequantization, per-row scale multiply, and warp-shuffle FP32 accumulation.
+  - [x] (Optional stretch within Phase 3b) Implement **`sm_75` `__dp4a` W8A8** variant (on-the-fly activation quantization + integer dot product) and wire into `bench_gemv` and `--use-dp4a` for benchmarking vs. W8A16.
+  - [x] Integrate `--precision int8` path into `LlamaModel`, `llm_forward`, and `llm_run` (using tiled W8A16 dequant-in-smem GEMM for prefill and INT8 GEMV for decode).
+  - [ ] Unit-test against dequantized FP32 reference (`<= 1e-4` vs. exact dequantized matmul) and verify with `compute-sanitizer` on Tesla T4 (`./scripts/verify_phase3b_gpu.sh`).
   - [ ] Profile and tune with Nsight Compute (`ncu`) targeting **`>= 55%` of Tesla T4 DRAM bandwidth (`>= 175 GB/s`, ~150+ tok/s)**.
 - **Acceptance Criteria:**
   - INT8 GEMV matches exact dequantized reference within `<= 1e-4` and passes `compute-sanitizer`.

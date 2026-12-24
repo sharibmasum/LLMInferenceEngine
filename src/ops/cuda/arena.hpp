@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/config.hpp"
+#include "core/q8_loader.hpp"
 #include "core/safetensors.hpp"
 
 #include <cstddef>
@@ -186,6 +187,8 @@ class GpuActivationArenaF16 {
   std::uint16_t* gate = nullptr;      // [max_seq_len, intermediate_size]
   std::uint16_t* up = nullptr;        // [max_seq_len, intermediate_size]
   float* logits = nullptr;            // [max_seq_len, vocab_size] (FP32)
+  std::int8_t* x_q = nullptr;         // [max(hidden_size, intermediate_size)] (W8A8 dp4a scratch)
+  float* x_scale = nullptr;           // [1] (W8A8 dp4a row scale scratch)
 
  private:
   void clear_pointers() noexcept;
@@ -193,6 +196,60 @@ class GpuActivationArenaF16 {
   void* device_blob_ = nullptr;
   std::size_t total_bytes_ = 0;
   int max_seq_len_ = 0;
+};
+
+// -----------------------------------------------------------------------------
+// Per-Row INT8 (Q8_0_ROW) Weight Slab (linear weights in INT8 + FP32 scales,
+// embeddings/norms/default lm_head in FP16)
+// -----------------------------------------------------------------------------
+
+struct GpuQ8LinearWeight {
+  const std::int8_t* data = nullptr;
+  const float* scales = nullptr;
+};
+
+struct GpuLlamaLayerWeightsQ8 {
+  const std::uint16_t* input_layernorm = nullptr;           // [hidden_size] (FP16)
+  GpuQ8LinearWeight q_proj;                                 // [hidden_size, hidden_size]
+  GpuQ8LinearWeight k_proj;                                 // [kv_dim, hidden_size]
+  GpuQ8LinearWeight v_proj;                                 // [kv_dim, hidden_size]
+  GpuQ8LinearWeight o_proj;                                 // [hidden_size, hidden_size]
+  const std::uint16_t* post_attention_layernorm = nullptr;  // [hidden_size] (FP16)
+  GpuQ8LinearWeight gate_proj;                              // [intermediate_size, hidden_size]
+  GpuQ8LinearWeight up_proj;                                // [intermediate_size, hidden_size]
+  GpuQ8LinearWeight down_proj;                              // [hidden_size, intermediate_size]
+};
+
+// Move-only RAII container holding all Q8_0_ROW + FP16 Llama weights in a single
+// 256-byte-aligned contiguous CUDA allocation (~1.1-1.2 GB for TinyLlama-1.1B).
+class GpuLlamaWeightsQ8 {
+ public:
+  GpuLlamaWeightsQ8() = default;
+  ~GpuLlamaWeightsQ8();
+
+  GpuLlamaWeightsQ8(const GpuLlamaWeightsQ8&) = delete;
+  GpuLlamaWeightsQ8& operator=(const GpuLlamaWeightsQ8&) = delete;
+
+  GpuLlamaWeightsQ8(GpuLlamaWeightsQ8&& other) noexcept;
+  GpuLlamaWeightsQ8& operator=(GpuLlamaWeightsQ8&& other) noexcept;
+
+  static GpuLlamaWeightsQ8 upload_from_q8(const Q8File& q8);
+
+  void reset() noexcept;
+  std::size_t total_bytes() const { return total_bytes_; }
+  bool empty() const { return device_blob_ == nullptr; }
+  bool lm_head_quantized() const { return lm_head_quantized_; }
+
+  const std::uint16_t* embed_tokens = nullptr;
+  std::vector<GpuLlamaLayerWeightsQ8> layers;
+  const std::uint16_t* final_norm = nullptr;
+  const std::uint16_t* lm_head_f16 = nullptr;
+  GpuQ8LinearWeight lm_head_q8;
+
+ private:
+  bool lm_head_quantized_ = false;
+  void* device_blob_ = nullptr;
+  std::size_t total_bytes_ = 0;
 };
 
 }  // namespace llm::ops::cuda

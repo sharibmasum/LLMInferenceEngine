@@ -21,7 +21,9 @@ void print_usage(const char* prog) {
       << "Options:\n"
       << "  --model <dir>         Directory containing config.json and model.safetensors\n"
       << "  --backend <cpu|cuda>  Execution backend (default: cpu)\n"
-      << "  --precision <fp32|fp16> Precision mode (default: fp32; fp16 requires cuda)\n"
+      << "  --precision <fp32|fp16|int8> Precision mode (default: fp32; fp16/int8 require cuda)\n"
+      << "  --q8-path <file>      Optional explicit .q8 checkpoint path for --precision int8\n"
+      << "  --use-dp4a            Use sm_75 __dp4a W8A8 decode GEMV (with --precision int8)\n"
       << "  --use-cublas          Dispatch matmul through cuBLAS for ablation benchmarking\n"
       << "  --tokens <id,...>     Comma-separated input token IDs\n"
       << "  --tokens-file <bin>   Little-endian int32 binary file of input token IDs\n"
@@ -99,6 +101,7 @@ std::vector<std::int32_t> topk_ids(const float* logits, int vocab_size, int k) {
 int main(int argc, char** argv) {
   try {
     std::string model_dir;
+    std::string q8_path;
     std::string backend = "cpu";
     std::string precision = "fp32";
     std::string tokens_csv;
@@ -107,6 +110,7 @@ int main(int argc, char** argv) {
     std::string dump_layers_dir;
     bool last_only = false;
     bool use_cublas = false;
+    bool use_dp4a = false;
     int greedy_steps = 0;
     int verify_kv_steps = 0;
     int max_seq_len = 0;
@@ -129,6 +133,10 @@ int main(int argc, char** argv) {
         backend = require_val(arg);
       } else if (arg == "--precision") {
         precision = require_val(arg);
+      } else if (arg == "--q8-path") {
+        q8_path = require_val(arg);
+      } else if (arg == "--use-dp4a") {
+        use_dp4a = true;
       } else if (arg == "--tokens") {
         tokens_csv = require_val(arg);
       } else if (arg == "--tokens-file") {
@@ -172,9 +180,11 @@ int main(int argc, char** argv) {
       exec_precision = llm::Precision::FP32;
     } else if (precision == "fp16") {
       exec_precision = llm::Precision::FP16;
+    } else if (precision == "int8") {
+      exec_precision = llm::Precision::INT8;
     } else {
       throw std::invalid_argument("Unsupported precision '" + precision +
-                                  "' (expected 'fp32' or 'fp16')");
+                                  "' (expected 'fp32', 'fp16', or 'int8')");
     }
 
     if (tokens_csv.empty() == tokens_file.empty()) {
@@ -188,10 +198,13 @@ int main(int argc, char** argv) {
         static_cast<int>(tokens.size()) + std::max({0, greedy_steps, verify_kv_steps});
     const int requested_max_seq = (max_seq_len > 0) ? max_seq_len : needed_seq;
 
+    const std::string load_target =
+        (exec_precision == llm::Precision::INT8 && !q8_path.empty()) ? q8_path : model_dir;
     const auto t0 = std::chrono::steady_clock::now();
     llm::LlamaModel::set_use_cublas(use_cublas);
     llm::LlamaModel model = llm::LlamaModel::load(
-        model_dir, requested_max_seq, exec_backend, exec_precision);
+        load_target, requested_max_seq, exec_backend, exec_precision);
+    model.set_use_dp4a(use_dp4a);
     const auto t1 = std::chrono::steady_clock::now();
 
     llm::ForwardOptions opts;

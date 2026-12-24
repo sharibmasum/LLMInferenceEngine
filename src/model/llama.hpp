@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/config.hpp"
+#include "core/q8_loader.hpp"
 #include "core/safetensors.hpp"
 #include "core/tensor.hpp"
 #include "model/kv_cache.hpp"
@@ -24,6 +25,7 @@ enum class Backend : std::uint8_t {
 enum class Precision : std::uint8_t {
   FP32 = 0,
   FP16 = 1,
+  INT8 = 2,
 };
 
 // Single contiguous pre-allocated FP32 scratchpad partitioned into 64-byte-aligned
@@ -86,6 +88,7 @@ class LlamaModel {
   int max_seq_len() const;
   std::size_t arena_bytes() const;
   std::size_t gpu_weight_bytes() const;
+  bool lm_head_quantized() const noexcept;
   std::size_t kv_cache_bytes() const { return kv_cache_.total_bytes(); }
   int cache_pos() const { return kv_cache_.pos(); }
   void reset_cache() noexcept { kv_cache_.reset(); }
@@ -97,6 +100,10 @@ class LlamaModel {
   // Toggle fused CUDA decode kernels (enabled by default; disable with --no-fusion for ablation).
   void set_use_fusion(bool enabled) noexcept { use_fusion_ = enabled; }
   bool use_fusion() const noexcept { return use_fusion_; }
+
+  // Toggle sm_75 __dp4a W8A8 decode GEMV when running Precision::INT8 (default: W8A16).
+  void set_use_dp4a(bool enabled) noexcept { use_dp4a_ = enabled; }
+  bool use_dp4a() const noexcept { return use_dp4a_; }
 
   // Dispatches one full uncached FP32 forward pass to the configured backend.
   const float* forward(const std::vector<std::int32_t>& tokens,
@@ -126,10 +133,14 @@ class LlamaModel {
   const float* forward_cuda_f16(const std::vector<std::int32_t>& tokens,
                                 const ForwardOptions& opts);
   const float* forward_cached_cuda_f16(const std::int32_t* tokens, int seq_len, int pos);
+  const float* forward_cuda_q8(const std::vector<std::int32_t>& tokens,
+                               const ForwardOptions& opts);
+  const float* forward_cached_cuda_q8(const std::int32_t* tokens, int seq_len, int pos);
 
   Backend backend_ = Backend::CPU;
   Precision precision_ = Precision::FP32;
   bool use_fusion_ = true;
+  bool use_dp4a_ = false;
   ModelConfig config_;
   SafetensorsFile safetensors_;
   // Materialized FP32 buffers for F16/BF16 or unaligned mmap tensors on CPU.
@@ -147,6 +158,7 @@ class LlamaModel {
   ops::cuda::GpuLlamaWeights gpu_weights_;
   ops::cuda::GpuActivationArena gpu_arena_;
   ops::cuda::GpuLlamaWeightsF16 gpu_weights_f16_;
+  ops::cuda::GpuLlamaWeightsQ8 gpu_weights_q8_;
   ops::cuda::GpuActivationArenaF16 gpu_arena_f16_;
   std::vector<float> host_logits_;
 #endif

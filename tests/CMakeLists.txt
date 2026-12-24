@@ -198,4 +198,16 @@ if(ENABLE_CUDA)
     LLM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
   )
   gtest_discover_tests(test_fused_ops)
+
+  add_executable(test_gemv_int8
+    test_gemv_int8.cu
+  )
+  target_link_libraries(test_gemv_int8 PRIVATE
+    llm_model
+    GTest::gtest_main
+  )
+  target_compile_definitions(test_gemv_int8 PRIVATE
+    LLM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  )
+  gtest_discover_tests(test_gemv_int8)
 endif()
