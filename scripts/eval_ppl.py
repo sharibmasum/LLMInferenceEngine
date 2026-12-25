@@ -230,3 +230,185 @@ def load_eval_tokens(
     if max_eval_tokens > 0 and tokens.shape[0] > max_eval_tokens:
         tokens = tokens[:max_eval_tokens]
     return np.ascontiguousarray(tokens, dtype="<i4")
+
+
+def build_agreement_prompts(
+    model_dir: Path,
+    vocab_size: int,
+    max_seq_len: int,
+    prompts_file: Optional[Path] = None,
+) -> List[Tuple[str, np.ndarray]]:
+    """Build fixed token sequences for greedy top-1 / top-5 / cosine agreement."""
+    has_tokenizer = (
+        (model_dir / "tokenizer.json").is_file()
+        or (model_dir / "tokenizer.model").is_file()
+    )
+    if prompts_file is not None:
+        raw_prompts = [
+            line.rstrip("\n")
+            for line in prompts_file.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+    else:
+        raw_prompts = list(DEFAULT_AGREEMENT_PROMPTS)
+
+    if has_tokenizer:
+        from transformers import AutoTokenizer
+
+        tokenizer = AutoTokenizer.from_pretrained(
+            str(model_dir), local_files_only=model_dir.exists()
+        )
+        items: List[Tuple[str, np.ndarray]] = []
+        for idx, text in enumerate(raw_prompts):
+            ids = list(tokenizer.encode(text, add_special_tokens=True))
+            if max_seq_len > 0 and len(ids) > max_seq_len:
+                ids = ids[:max_seq_len]
+            if ids:
+                items.append((f"prompt_{idx:02d}", np.asarray(ids, dtype="<i4")))
+        return items
+
+    # Deterministic synthetic prompts for tokenizer-less CI fixtures
+    rng = np.random.default_rng(20261225)
+    synth_items: List[Tuple[str, np.ndarray]] = []
+    cap = min(max_seq_len, 16) if max_seq_len > 0 else 16
+    for idx in range(8):
+        length = int(rng.integers(4, max(5, cap + 1)))
+        ids = rng.integers(1, max(2, vocab_size), size=(length,), dtype=np.int32)
+        ids[0] = 1 if vocab_size > 1 else 0
+        synth_items.append((f"synth_{idx:02d}", np.ascontiguousarray(ids, dtype="<i4")))
+    return synth_items
+
+
+def quantize_weight_rowwise_sim(weight: "torch.Tensor") -> "torch.Tensor":
+    """Simulate symmetric per-output-row INT8 dequantization (matches quantize_int8.py)."""
+    import torch
+
+    w = weight.detach().to(dtype=torch.float32)
+    max_abs = w.abs().amax(dim=1, keepdim=True)
+    scale = torch.where(max_abs > 0.0, max_abs / 127.0, torch.ones_like(max_abs))
+    q = torch.clamp(torch.round(w / scale), -127.0, 127.0)
+    return (q * scale).to(dtype=weight.dtype)
+
+
+def quantize_weight_groupwise_sim(
+    weight: "torch.Tensor", group_size: int = 128
+) -> "torch.Tensor":
+    """Simulate symmetric group-wise INT8 dequantization along the input dim."""
+    import torch
+
+    w = weight.detach().to(dtype=torch.float32)
+    rows, cols = w.shape
+    pad = (group_size - (cols % group_size)) % group_size
+    if pad > 0:
+        w_padded = torch.nn.functional.pad(w, (0, pad))
+    else:
+        w_padded = w
+    grouped = w_padded.view(rows, -1, group_size)
+    max_abs = grouped.abs().amax(dim=2, keepdim=True)
+    scale = torch.where(max_abs > 0.0, max_abs / 127.0, torch.ones_like(max_abs))
+    q = torch.clamp(torch.round(grouped / scale), -127.0, 127.0)
+    dequant = (q * scale).view(rows, -1)[:, :cols]
+    return dequant.to(dtype=weight.dtype)
+
+
+def apply_simulated_int8_weights(
+    model: "torch.nn.Module",
+    scheme: str,
+    group_size: int = 128,
+    quantize_lm_head: bool = False,
+) -> None:
+    """Apply in-place simulated per-row or group-wise INT8 dequantization to linear layers."""
+    import torch
+
+    linear_suffixes = (
+        ".self_attn.q_proj",
+        ".self_attn.k_proj",
+        ".self_attn.v_proj",
+        ".self_attn.o_proj",
+        ".mlp.gate_proj",
+        ".mlp.up_proj",
+        ".mlp.down_proj",
+    )
+    with torch.no_grad():
+        for name, module in model.named_modules():
+            if not isinstance(module, torch.nn.Linear):
+                continue
+            is_layer_linear = name.startswith("model.layers.") and name.endswith(
+                linear_suffixes
+            )
+            is_lm_head = quantize_lm_head and name == "lm_head"
+            if not (is_layer_linear or is_lm_head):
+                continue
+            if scheme == "rowwise":
+                module.weight.copy_(quantize_weight_rowwise_sim(module.weight))
+            elif scheme == "groupwise":
+                module.weight.copy_(
+                    quantize_weight_groupwise_sim(module.weight, group_size=group_size)
+                )
+            else:
+                raise ValueError(f"Unsupported simulated INT8 scheme: {scheme}")
+
+
+def evaluate_pytorch(
+    model_dir: Path,
+    chunks: Sequence[EvalChunk],
+    prompts: Sequence[Tuple[str, np.ndarray]],
+    device: str,
+    sim_scheme: Optional[str] = None,
+    group_size: int = 128,
+    quantize_lm_head: bool = False,
+) -> Tuple[float, int, np.ndarray, List[np.ndarray]]:
+    """Run HuggingFace PyTorch FP32 (or simulated INT8 fallback) over chunks & prompts."""
+    import torch
+    from transformers import AutoModelForCausalLM
+
+    model = AutoModelForCausalLM.from_pretrained(
+        str(model_dir),
+        dtype=torch.float32,
+        attn_implementation="eager",
+        local_files_only=model_dir.exists(),
+    )
+    if sim_scheme is not None:
+        apply_simulated_int8_weights(
+            model,
+            scheme=sim_scheme,
+            group_size=group_size,
+            quantize_lm_head=quantize_lm_head,
+        )
+    model.to(device)
+    model.eval()
+
+    total_nll = 0.0
+    total_scored = 0
+    top1_parts: List[np.ndarray] = []
+
+    with torch.no_grad():
+        for chunk in chunks:
+            input_ids = torch.tensor(
+                chunk.tokens[None, :], dtype=torch.long, device=device
+            )
+            logits = model(input_ids=input_ids, use_cache=False).logits[0]
+            logits_np = logits.detach().cpu().to(dtype=torch.float32).numpy()
+            nll_sum, count, top1 = compute_chunk_nll_and_top1(
+                logits_np, chunk.tokens, chunk.eval_start
+            )
+            total_nll += nll_sum
+            total_scored += count
+            top1_parts.append(top1)
+
+        prompt_logits: List[np.ndarray] = []
+        for _, p_tokens in prompts:
+            input_ids = torch.tensor(
+                p_tokens[None, :], dtype=torch.long, device=device
+            )
+            logits = model(input_ids=input_ids, use_cache=False).logits[0, -1]
+            prompt_logits.append(
+                logits.detach().cpu().to(dtype=torch.float32).numpy()
+            )
+
+    all_top1 = (
+        np.concatenate(top1_parts)
+        if top1_parts
+        else np.empty((0,), dtype=np.int64)
+    )
+    return total_nll, total_scored, all_top1, prompt_logits
