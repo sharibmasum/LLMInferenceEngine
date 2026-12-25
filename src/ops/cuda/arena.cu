@@ -161,8 +161,6 @@ GpuActivationArena::GpuActivationArena(GpuActivationArena&& other) noexcept
       gate(std::exchange(other.gate, nullptr)),
       up(std::exchange(other.up, nullptr)),
       logits(std::exchange(other.logits, nullptr)),
-      x_q(std::exchange(other.x_q, nullptr)),
-      x_scale(std::exchange(other.x_scale, nullptr)),
       device_blob_(std::exchange(other.device_blob_, nullptr)),
       total_bytes_(std::exchange(other.total_bytes_, 0)),
       max_seq_len_(std::exchange(other.max_seq_len_, 0)) {}
@@ -182,8 +180,6 @@ GpuActivationArena& GpuActivationArena::operator=(GpuActivationArena&& other) no
     gate = std::exchange(other.gate, nullptr);
     up = std::exchange(other.up, nullptr);
     logits = std::exchange(other.logits, nullptr);
-    x_q = std::exchange(other.x_q, nullptr);
-    x_scale = std::exchange(other.x_scale, nullptr);
     device_blob_ = std::exchange(other.device_blob_, nullptr);
     total_bytes_ = std::exchange(other.total_bytes_, 0);
     max_seq_len_ = std::exchange(other.max_seq_len_, 0);
@@ -204,8 +200,6 @@ void GpuActivationArena::clear_pointers() noexcept {
   gate = nullptr;
   up = nullptr;
   logits = nullptr;
-  x_q = nullptr;
-  x_scale = nullptr;
 }
 
 void GpuActivationArena::reset() noexcept {
