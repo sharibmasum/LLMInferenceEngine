@@ -14,7 +14,11 @@ MODEL_DIR=""
 Q8_PATH=""
 PROMPT="Explain how a GPU cache works:"
 CSV_OUT="${REPO_ROOT}/bench/results/t4_phase3b_int8.csv"
+PPL_CSV_OUT="${REPO_ROOT}/bench/results/ppl_wikitext2.csv"
 SKIP_SANITIZER=0
+SKIP_PPL=0
+PPL_TOKENS=8192
+PPL_FALLBACK=0
 RUN_NCU=0
 PYTHON_BIN="${REPO_ROOT}/.venv/bin/python"
 if [[ ! -x "${PYTHON_BIN}" ]]; then
@@ -31,6 +35,9 @@ Options:
   --prompt TEXT      Prompt for streaming demo & benchmark (default: "${PROMPT}")
   --arch SM          CUDA SM architecture (default: ${CUDA_ARCH} for Tesla T4)
   --skip-sanitizer   Skip compute-sanitizer gate (useful when re-running benchmarks)
+  --skip-ppl         Skip WikiText-2 perplexity and token-agreement evaluation
+  --ppl-tokens N     WikiText-2 evaluation token slice length (default: ${PPL_TOKENS})
+  --ppl-fallback     Also evaluate quantized-LM-head and group-128 INT8 ablations
   --ncu              Also run Nsight Compute DRAM throughput profile on bench_gemv
   -h, --help         Show this help message
 EOF
@@ -56,6 +63,18 @@ while [[ $# -gt 0 ]]; do
       ;;
     --skip-sanitizer)
       SKIP_SANITIZER=1
+      shift
+      ;;
+    --skip-ppl)
+      SKIP_PPL=1
+      shift
+      ;;
+    --ppl-tokens)
+      PPL_TOKENS="$2"
+      shift 2
+      ;;
+    --ppl-fallback)
+      PPL_FALLBACK=1
       shift
       ;;
     --ncu)
@@ -239,6 +258,26 @@ with open(dst, "w", newline="") as f:
 print(open(dst).read())
 PY
   rm -f "${TMP_TRIALS}"
+
+  if [[ "${SKIP_PPL}" -eq 0 ]]; then
+    echo "==> Running WikiText-2 Perplexity & Greedy Token Agreement (${PPL_TOKENS} tokens) -> ${PPL_CSV_OUT}"
+    PPL_VARIANTS="pytorch_fp32,engine_fp32,engine_fp16,engine_int8,engine_int8_dp4a"
+    PPL_EXTRA_ARGS=()
+    if [[ "${PPL_FALLBACK}" -eq 1 ]]; then
+      PPL_VARIANTS="${PPL_VARIANTS},engine_int8_q_lmhead,pytorch_int8_g128"
+      PPL_EXTRA_ARGS+=(--auto-quantize)
+    fi
+    "${PYTHON_BIN}" "${REPO_ROOT}/scripts/eval_ppl.py" \
+      --model "${MODEL_DIR}" \
+      --llm-forward "${BUILD_DIR}/llm_forward" \
+      --backend cuda \
+      --q8-path "${Q8_PATH}" \
+      --variants "${PPL_VARIANTS}" \
+      --max-eval-tokens "${PPL_TOKENS}" \
+      --seq-len 512 \
+      --csv-out "${PPL_CSV_OUT}" \
+      "${PPL_EXTRA_ARGS[@]}"
+  fi
 fi
 
 echo "==> Phase 3b GPU verification complete."

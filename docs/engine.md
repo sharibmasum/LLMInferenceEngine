@@ -70,6 +70,10 @@ This is my living engineering reference for the inference engine. I update it in
   - **Optional `sm_75` `__dp4a` W8A8 decode GEMV (`--use-dp4a`):** Dynamically quantizes the single-token FP16 activation vector into pre-allocated `x_q` / `x_scale` scratch inside `GpuActivationArenaF16` (zero hot-loop allocations) and executes packed `int4` `__dp4a` integer dot products with `int32` warp reductions and a single `w_scales[row] * x_scale` rescale.
   - **Prefill W8A16 GEMM (`M > 1`):** `64×64×16` shared-memory + `4×4` register-tiled GEMM that widens `int8` weights to FP32 on load into `+1`-padded shared memory and applies `scales[n]` once on store—requiring zero dequantization weight scratchpad.
   - Wired into `LlamaModel`, `llm_forward`, and `llm_run` via `--precision int8` (with optional `--q8-path` and `--use-dp4a`), reusing all Phase 3a fused decode kernels (`fused_residual_rmsnorm_f16`, `fused_rope_kv_append_f16`, `fused_swiglu_f16`, `gqa_decode_attention_f16`). Ready for Tesla T4 `compute-sanitizer` and `ncu` verification via `scripts/verify_phase3b_gpu.sh`.
+- **Perplexity & Greedy Token Agreement (`ENG-22`, `scripts/eval_ppl.py` & `llm_forward --batch-jobs`):**
+  - `llm_forward` accepts a `--batch-jobs <manifest.tsv>` manifest (`<tokens.bin>\t<logits.bin>\t<last_only>`) so multi-chunk WikiText-2 sequences and multi-prompt batches reuse a single model load and GPU weight upload per precision variant.
+  - `scripts/eval_ppl.py` computes exact FP64 log-sum-exp NLL and perplexity (`exp(mean_nll)`) across `pytorch_fp32`, `engine_fp32`, `engine_fp16`, `engine_int8` (`W8A16`), and `engine_int8_dp4a` (`W8A8`), alongside all-position WikiText-2 top-1 agreement and 20-prompt next-token top-1 agreement, top-5 overlap, and cosine similarity vs. Engine FP32 and PyTorch FP32.
+  - Supports PRD Section 9 fallback comparisons via `engine_int8_q_lmhead` (quantized `lm_head` vs. default FP16 `lm_head`), `pytorch_int8_rowwise`, and `pytorch_int8_g128` (`group_size=128`), and is verified end-to-end on `tests/fixtures/tiny_llama/` in `tests/test_eval_ppl.py` (`0.0000` PPL delta and `100.00%` top-1 agreement between PyTorch FP32 and Engine FP32).
 
 ---
 
