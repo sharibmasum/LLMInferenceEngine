@@ -17,7 +17,7 @@ namespace {
 
 void print_usage(const char* prog) {
   std::cerr
-      << "Usage: " << prog << " --model <dir> (--tokens <id,...> | --tokens-file <bin>)\n"
+      << "Usage: " << prog << " --model <dir> (--tokens <id,...> | --tokens-file <bin> | --batch-jobs <tsv>)\n"
       << "Options:\n"
       << "  --model <dir>         Directory containing config.json and model.safetensors\n"
       << "  --backend <cpu|cuda>  Execution backend (default: cpu)\n"
@@ -27,6 +27,7 @@ void print_usage(const char* prog) {
       << "  --use-cublas          Dispatch matmul through cuBLAS for ablation benchmarking\n"
       << "  --tokens <id,...>     Comma-separated input token IDs\n"
       << "  --tokens-file <bin>   Little-endian int32 binary file of input token IDs\n"
+      << "  --batch-jobs <tsv>    TSV manifest (<tokens.bin>\\t<logits.bin>\\t<last_only 0|1>) reusing one model load\n"
       << "  --dump-logits <bin>   Write output FP32 logits binary\n"
       << "  --dump-layers <dir>   Write per-layer FP32 activation dumps\n"
       << "  --last-only           Compute/dump only the final position logits [vocab_size]\n"
@@ -82,6 +83,56 @@ void write_logits_bin(const std::string& path, const float* data, std::size_t co
   }
 }
 
+struct BatchJob {
+  std::vector<std::int32_t> tokens;
+  std::string logits_out_path;
+  bool last_only = false;
+};
+
+std::vector<BatchJob> read_batch_manifest(const std::string& manifest_path) {
+  std::ifstream ifs(manifest_path);
+  if (!ifs.is_open()) {
+    throw std::runtime_error("Failed to open batch manifest: " + manifest_path);
+  }
+  std::vector<BatchJob> jobs;
+  std::string line;
+  int line_num = 0;
+  while (std::getline(ifs, line)) {
+    ++line_num;
+    if (!line.empty() && line.back() == '\r') {
+      line.pop_back();
+    }
+    if (line.empty() || line[0] == '#') {
+      continue;
+    }
+    const std::size_t tab1 = line.find('\t');
+    const std::size_t tab2 =
+        (tab1 == std::string::npos) ? std::string::npos : line.find('\t', tab1 + 1);
+    if (tab1 == std::string::npos || tab2 == std::string::npos ||
+        line.find('\t', tab2 + 1) != std::string::npos) {
+      throw std::invalid_argument("Invalid batch manifest line " + std::to_string(line_num) +
+                                  ": expected 3 tab-separated columns");
+    }
+    const std::string tok_path = line.substr(0, tab1);
+    const std::string out_path = line.substr(tab1 + 1, tab2 - tab1 - 1);
+    const std::string last_flag = line.substr(tab2 + 1);
+    if (tok_path.empty() || out_path.empty() ||
+        (last_flag != "0" && last_flag != "1")) {
+      throw std::invalid_argument("Invalid batch manifest fields on line " +
+                                  std::to_string(line_num));
+    }
+    BatchJob job;
+    job.tokens = read_tokens_bin(tok_path);
+    job.logits_out_path = out_path;
+    job.last_only = (last_flag == "1");
+    jobs.push_back(std::move(job));
+  }
+  if (jobs.empty()) {
+    throw std::invalid_argument("Batch manifest contains no jobs: " + manifest_path);
+  }
+  return jobs;
+}
+
 std::vector<std::int32_t> topk_ids(const float* logits, int vocab_size, int k) {
   const int count = std::min(k, vocab_size);
   std::vector<std::int32_t> idx(static_cast<std::size_t>(vocab_size));
@@ -106,6 +157,7 @@ int main(int argc, char** argv) {
     std::string precision = "fp32";
     std::string tokens_csv;
     std::string tokens_file;
+    std::string batch_jobs_path;
     std::string dump_logits_path;
     std::string dump_layers_dir;
     bool last_only = false;
@@ -141,6 +193,8 @@ int main(int argc, char** argv) {
         tokens_csv = require_val(arg);
       } else if (arg == "--tokens-file") {
         tokens_file = require_val(arg);
+      } else if (arg == "--batch-jobs") {
+        batch_jobs_path = require_val(arg);
       } else if (arg == "--dump-logits") {
         dump_logits_path = require_val(arg);
       } else if (arg == "--dump-layers") {
@@ -187,8 +241,61 @@ int main(int argc, char** argv) {
                                   "' (expected 'fp32', 'fp16', or 'int8')");
     }
 
-    if (tokens_csv.empty() == tokens_file.empty()) {
-      throw std::invalid_argument("Specify exactly one of --tokens or --tokens-file");
+    const int input_modes = (!tokens_csv.empty() ? 1 : 0) +
+                            (!tokens_file.empty() ? 1 : 0) +
+                            (!batch_jobs_path.empty() ? 1 : 0);
+    if (input_modes != 1) {
+      throw std::invalid_argument(
+          "Specify exactly one of --tokens, --tokens-file, or --batch-jobs");
+    }
+
+    if (!batch_jobs_path.empty()) {
+      if (!dump_logits_path.empty() || !dump_layers_dir.empty() ||
+          greedy_steps > 0 || verify_kv_steps > 0) {
+        throw std::invalid_argument(
+            "--batch-jobs cannot be combined with --dump-logits, --dump-layers, "
+            "--greedy-steps, or --verify-kv-steps");
+      }
+      const std::vector<BatchJob> jobs = read_batch_manifest(batch_jobs_path);
+      int max_job_seq = 0;
+      for (const auto& job : jobs) {
+        max_job_seq = std::max(max_job_seq, static_cast<int>(job.tokens.size()));
+      }
+      const int requested_max_seq = (max_seq_len > 0) ? max_seq_len : max_job_seq;
+
+      const std::string load_target =
+          (exec_precision == llm::Precision::INT8 && !q8_path.empty()) ? q8_path : model_dir;
+      const auto t0 = std::chrono::steady_clock::now();
+      llm::LlamaModel::set_use_cublas(use_cublas);
+      llm::LlamaModel model = llm::LlamaModel::load(
+          load_target, requested_max_seq, exec_backend, exec_precision);
+      model.set_use_dp4a(use_dp4a);
+      const auto t1 = std::chrono::steady_clock::now();
+
+      const int V = model.config().vocab_size;
+      for (const auto& job : jobs) {
+        llm::ForwardOptions opts;
+        opts.last_token_only = job.last_only;
+        const float* logits = model.forward(job.tokens, opts);
+        const std::size_t out_count =
+            job.last_only ? static_cast<std::size_t>(V)
+                          : job.tokens.size() * static_cast<std::size_t>(V);
+        write_logits_bin(job.logits_out_path, logits, out_count);
+      }
+      const auto t2 = std::chrono::steady_clock::now();
+
+      const double load_ms =
+          std::chrono::duration<double, std::milli>(t1 - t0).count();
+      const double fwd_ms =
+          std::chrono::duration<double, std::milli>(t2 - t1).count();
+      std::cout << std::fixed << std::setprecision(2);
+      std::cout << "Backend:     " << backend << "\n";
+      std::cout << "Precision:   " << precision << "\n";
+      std::cout << "Batch jobs:  " << jobs.size() << "\n";
+      std::cout << "Vocab size:  " << V << "\n";
+      std::cout << "Load time:   " << load_ms << " ms\n";
+      std::cout << "Forward:     " << fwd_ms << " ms\n";
+      return 0;
     }
 
     std::vector<std::int32_t> tokens =
