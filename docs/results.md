@@ -42,6 +42,12 @@ At `T = 1` decode, arithmetic intensity is `~0.5` FLOP/byte in FP32 and `~2.0` F
 
 ---
 
-## 4. Nsight Compute / Systems Breakdown & Gap Analysis vs. `llama.cpp`
+## 4. WikiText-2 Perplexity & Greedy Token Agreement
+
+*Perplexity and greedy top-1 agreement across `pytorch_fp32`, `engine_fp32`, `engine_fp16`, `engine_int8`, and `engine_int8_dp4a` will populate `bench/results/ppl_wikitext2.csv` once `scripts/eval_ppl.py` (or `scripts/verify_phase3b_gpu.sh --model models/tinyllama`) runs on Tesla T4.*
+
+---
+
+## 5. Nsight Compute / Systems Breakdown & Gap Analysis vs. `llama.cpp`
 
 *I'll document per-operator kernel latency, DRAM throughput (`dram__throughput`), host launch overhead (`nsys`), and an honest engineering breakdown of any remaining gap vs. `llama.cpp` once `ENG-23` completes.*
