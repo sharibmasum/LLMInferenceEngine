@@ -42,7 +42,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 | **ENG-19** | `[x]` | Fused CUDA Decode Kernels & Warp-Parallel GQA | M3a | P2 | OPS | FR-19, NFR-01, NFR-03, NFR-09 | ENG-17 |
 | **ENG-20** | `[x]` | Offline Per-Channel INT8 Quantizer & `.q8` Loader | M3b | P2 | QUANT | FR-20 | ENG-16 |
 | **ENG-21** | `[~]` | Custom CUDA INT8 GEMV (`W8A16` + Optional `__dp4a`) | M3b | P2 | QUANT | FR-21, NFR-01, NFR-03, NFR-06 | ENG-19, ENG-20 |
-| **ENG-22** | `[ ]` | WikiText-2 Perplexity & Token Agreement Evaluation | M3b | P2 | BENCH | FR-22, NFR-01 | ENG-21 |
+| **ENG-22** | `[~]` | WikiText-2 Perplexity & Token Agreement Evaluation | M3b | P2 | BENCH | FR-22, NFR-01 | ENG-21 |
 | **ENG-23** | `[ ]` | Unified Benchmark Harness, `llama.cpp` Comparison & Plots | M3b | P2 | BENCH | FR-23, NFR-05, NFR-08 | ENG-18, ENG-21 |
 | **ENG-24** | `[ ]` | Roofline Write-Up, Nsight Analysis & Reproducibility Docs | M3b | P2 | DOC | FR-24, NFR-08, NFR-09 | ENG-22, ENG-23 |
 | **ENG-25** | `[ ]` | Group-Wise INT4 (`W4A16`) Quantization & CUDA GEMV | M4 | P3 | QUANT | FR-25 | ENG-24 |
@@ -333,9 +333,9 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 
 ### ENG-22: WikiText-2 Perplexity & Token Agreement Evaluation
 - **Priority:** P2 | **Area:** `BENCH` | **PRD Refs:** `FR-22`, `NFR-01` | **Depends On:** `ENG-21`
-- **Files:** `scripts/eval_ppl.py`, `bench/results/ppl_wikitext2.csv`
+- **Files:** `scripts/eval_ppl.py`, `src/cli/llm_forward.cpp`, `tests/test_eval_ppl.py`, `scripts/verify_phase3b_gpu.sh`, `bench/results/ppl_wikitext2.csv`
 - **Tasks:**
-  - [ ] Implement `scripts/eval_ppl.py` to evaluate negative log-likelihood / perplexity on a standard WikiText-2 evaluation slice using the engine's logits across FP32, FP16, and INT8 (and PyTorch FP32 baseline).
+  - [x] Implement `scripts/eval_ppl.py` to evaluate negative log-likelihood / perplexity on a standard WikiText-2 evaluation slice using the engine's logits across FP32, FP16, and INT8 (and PyTorch FP32 baseline).
   - [ ] Measure greedy top-1 token agreement over a fixed prompt set comparing FP16 and INT8 against FP32.
   - [ ] If INT8 perplexity degrades noticeably (see PRD Section 9 Fallback Ladder), test keeping embeddings/LM head in FP16 or group-wise INT8 (`group_size=128`) and record the comparison transparently.
 - **Acceptance Criteria:**
