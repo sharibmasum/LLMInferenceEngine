@@ -146,7 +146,7 @@ if [[ -n "${MODEL_DIR}" ]]; then
   if [[ ! -f "${Q8_PATH}" ]]; then
     echo "==> Quantizing ${MODEL_DIR} -> ${Q8_PATH}"
     "${PYTHON_BIN}" "${REPO_ROOT}/scripts/quantize_int8.py" \
-      --in "${MODEL_DIR}" \
+      --model "${MODEL_DIR}" \
       --out "${Q8_PATH}"
   fi
 
