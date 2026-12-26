@@ -126,6 +126,16 @@ fi
 echo "==> Standalone Vectorized GEMV Microbenchmark (FP32 / FP16 / W8A16 / DP4A)"
 "${BUILD_DIR}/bench_gemv"
 
+echo "==> Tiny-fixture smoke run for bench_engine (CUDA)"
+"${BUILD_DIR}/bench_engine" \
+  --model "${REPO_ROOT}/tests/fixtures/tiny_llama" \
+  --backend cuda \
+  --precision fp32 \
+  --prompt-len 8 \
+  --gen-len 4 \
+  --warmup 1 \
+  --trials 3
+
 if [[ "${RUN_NCU}" -eq 1 ]]; then
   if command -v ncu >/dev/null 2>&1; then
     echo "==> Nsight Compute (ncu) DRAM throughput profile on INT8 GEMV kernels"
@@ -281,3 +291,7 @@ PY
 fi
 
 echo "==> Phase 3b GPU verification complete."
+if [[ -n "${MODEL_DIR}" ]]; then
+  echo "    Next: run full head-to-head T4 + llama.cpp + Nsight suite via:"
+  echo "    ./scripts/run_benchmarks.sh --model ${MODEL_DIR} --q8-path ${Q8_PATH} --with-nsight"
+fi

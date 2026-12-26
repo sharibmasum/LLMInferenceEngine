@@ -43,7 +43,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 | **ENG-20** | `[x]` | Offline Per-Channel INT8 Quantizer & `.q8` Loader | M3b | P2 | QUANT | FR-20 | ENG-16 |
 | **ENG-21** | `[~]` | Custom CUDA INT8 GEMV (`W8A16` + Optional `__dp4a`) | M3b | P2 | QUANT | FR-21, NFR-01, NFR-03, NFR-06 | ENG-19, ENG-20 |
 | **ENG-22** | `[~]` | WikiText-2 Perplexity & Token Agreement Evaluation | M3b | P2 | BENCH | FR-22, NFR-01 | ENG-21 |
-| **ENG-23** | `[ ]` | Unified Benchmark Harness, `llama.cpp` Comparison & Plots | M3b | P2 | BENCH | FR-23, NFR-05, NFR-08 | ENG-18, ENG-21 |
+| **ENG-23** | `[~]` | Unified Benchmark Harness, `llama.cpp` Comparison & Plots | M3b | P2 | BENCH | FR-23, NFR-05, NFR-08 | ENG-18, ENG-21 |
 | **ENG-24** | `[ ]` | Roofline Write-Up, Nsight Analysis & Reproducibility Docs | M3b | P2 | DOC | FR-24, NFR-08, NFR-09 | ENG-22, ENG-23 |
 | **ENG-25** | `[ ]` | Group-Wise INT4 (`W4A16`) Quantization & CUDA GEMV | M4 | P3 | QUANT | FR-25 | ENG-24 |
 | **ENG-26** | `[ ]` | CUDA Graphs Capture/Replay for Decode Loop | M4 | P3 | OPS | FR-26 | ENG-24 |
@@ -343,13 +343,13 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 
 ### ENG-23: Unified Benchmark Harness, `llama.cpp` Comparison & Plots
 - **Priority:** P2 | **Area:** `BENCH` | **PRD Refs:** `FR-23`, `NFR-05`, `NFR-08`, Section 8.4 | **Depends On:** `ENG-18`, `ENG-21`
-- **Files:** `bench/bench_engine.cpp`, `scripts/run_benchmarks.sh`, `bench/plot_results.py`, `bench/results/t4_tinyllama.csv`
+- **Files:** `bench/bench_engine.cpp`, `bench/bench_stats.hpp`, `bench/parse_llama_cpp.py`, `scripts/run_benchmarks.sh`, `bench/plot_results.py`, `tests/test_bench_engine.cpp`, `tests/test_bench_tools.py`, `bench/results/t4_tinyllama.csv`
 - **Tasks:**
-  - [ ] Build C++/CUDA benchmark binary (`bench_engine`) with explicit warmup runs and repeated trials reporting median and p95 latency/throughput.
-  - [ ] Write `scripts/run_benchmarks.sh` automating head-to-head runs on the same Tesla T4 across: FP32 naive (Phase 1/2), FP32+KV, FP16 optimized, INT8 custom CUDA, `--use-cublas` ablation, and `llama.cpp` CUDA (`F16` and `Q8_0` converted from the same `TinyLlama-1.1B` checkpoint) across multiple prompt/gen lengths (e.g., `p=32/g=128`, `p=128/g=256`, `p=512/g=128`).
-  - [ ] Output versioned CSV strictly matching Section 8.4 (with metadata header: GPU, driver, CUDA/`nvcc`, model, `llama.cpp` commit hash, date).
-  - [ ] Capture Nsight Compute (`ncu`) per-operator latency & DRAM bandwidth breakdown and Nsight Systems (`nsys`) decode timeline.
-  - [ ] Write `bench/plot_results.py` (`matplotlib`) generating: (1) Decode `tok/s` comparison bar chart vs. `llama.cpp`, (2) T4 320 GB/s Roofline / achieved `GB/s` plot, and (3) Per-op latency breakdown chart.
+  - [x] Build C++/CUDA benchmark binary (`bench_engine`) with explicit warmup runs and repeated trials reporting median and p95 latency/throughput.
+  - [x] Write `scripts/run_benchmarks.sh` automating head-to-head runs on the same Tesla T4 across: FP32 naive (Phase 1/2), FP32+KV, FP16 optimized, INT8 custom CUDA, `--use-cublas` ablation, and `llama.cpp` CUDA (`F16` and `Q8_0` converted from the same `TinyLlama-1.1B` checkpoint) across multiple prompt/gen lengths (e.g., `p=32/g=128`, `p=128/g=256`, `p=512/g=128`).
+  - [x] Output versioned CSV strictly matching Section 8.4 (with metadata header: GPU, driver, CUDA/`nvcc`, model, `llama.cpp` commit hash, date).
+  - [ ] Execute `./scripts/run_benchmarks.sh --with-nsight` on Tesla T4 to record `bench/results/t4_tinyllama.csv`, Nsight Compute (`ncu`) per-operator latency & DRAM bandwidth breakdown, and Nsight Systems (`nsys`) decode timeline.
+  - [x] Write `bench/plot_results.py` (`matplotlib`) generating: (1) Decode `tok/s` comparison bar chart vs. `llama.cpp`, (2) T4 320 GB/s Roofline / achieved `GB/s` plot, and (3) Per-op latency breakdown chart.
 - **Acceptance Criteria:**
   - Single script reproduces `bench/results/t4_tinyllama.csv` and plots with full hardware/commit provenance.
 

@@ -155,6 +155,13 @@ target_link_libraries(llm_run PRIVATE
   llm_model
 )
 
+add_executable(bench_engine
+  bench/bench_engine.cpp
+)
+target_link_libraries(bench_engine PRIVATE
+  llm_model
+)
+
 if(ENABLE_CUDA)
   add_executable(bench_gemv
     bench/bench_gemv.cu
