@@ -108,6 +108,23 @@ target_link_libraries(test_sampler PRIVATE
 )
 gtest_discover_tests(test_sampler)
 
+add_executable(test_bench_engine
+  test_bench_engine.cpp
+)
+target_link_libraries(test_bench_engine PRIVATE
+  llm_model
+  GTest::gtest_main
+)
+target_include_directories(test_bench_engine PRIVATE
+  ${CMAKE_SOURCE_DIR}/bench
+)
+target_compile_definitions(test_bench_engine PRIVATE
+  LLM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+  LLM_BENCH_ENGINE_BIN="$<TARGET_FILE:bench_engine>"
+)
+add_dependencies(test_bench_engine bench_engine)
+gtest_discover_tests(test_bench_engine)
+
 if(ENABLE_CUDA)
   add_executable(test_cuda_arena
     test_cuda_arena.cu
