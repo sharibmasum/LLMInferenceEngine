@@ -12,6 +12,7 @@ namespace llm::ops::cuda {
 namespace {
 
 std::atomic<bool> g_use_cublas{false};
+std::atomic<bool> g_use_naive_matmul{false};
 
 void check_cublas(cublasStatus_t status, const char* expr) {
   if (status != CUBLAS_STATUS_SUCCESS) {
@@ -51,6 +52,14 @@ void set_use_cublas_ablation(bool enabled) noexcept {
 
 bool use_cublas_ablation() noexcept {
   return g_use_cublas.load(std::memory_order_relaxed);
+}
+
+void set_use_naive_matmul_ablation(bool enabled) noexcept {
+  g_use_naive_matmul.store(enabled, std::memory_order_relaxed);
+}
+
+bool use_naive_matmul_ablation() noexcept {
+  return g_use_naive_matmul.load(std::memory_order_relaxed);
 }
 
 void cublas_matmul_f32(const float* d_x,

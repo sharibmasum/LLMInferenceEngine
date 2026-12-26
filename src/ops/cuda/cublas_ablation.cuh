@@ -9,6 +9,11 @@ namespace llm::ops::cuda {
 void set_use_cublas_ablation(bool enabled) noexcept;
 bool use_cublas_ablation() noexcept;
 
+// Optional naive 16x16 FP32 matmul toggle for Phase 2 baseline comparison.
+// Disabled by default.
+void set_use_naive_matmul_ablation(bool enabled) noexcept;
+bool use_naive_matmul_ablation() noexcept;
+
 // cuBLAS row-major linear projections Y[M, N] = X[M, K] @ W[N, K]^T with FP32 compute.
 void cublas_matmul_f32(const float* d_x, const float* d_w, float* d_y, int M, int N, int K);
 
