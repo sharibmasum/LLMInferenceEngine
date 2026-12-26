@@ -178,6 +178,25 @@ bool LlamaModel::use_cublas() noexcept {
 #endif
 }
 
+void LlamaModel::set_use_naive_matmul(bool enabled) {
+#if LLM_CUDA_ENABLED
+  ops::cuda::set_use_naive_matmul_ablation(enabled);
+#else
+  if (enabled) {
+    throw std::runtime_error(
+        "--naive-matmul requires CUDA backend; rebuild with -DENABLE_CUDA=ON");
+  }
+#endif
+}
+
+bool LlamaModel::use_naive_matmul() noexcept {
+#if LLM_CUDA_ENABLED
+  return ops::cuda::use_naive_matmul_ablation();
+#else
+  return false;
+#endif
+}
+
 const float* LlamaModel::resolve_f32_weight(const std::string& name) {
   const TensorView view = safetensors_.tensor_view(name);
   const auto addr = reinterpret_cast<std::uintptr_t>(view.data());

@@ -97,6 +97,10 @@ class LlamaModel {
   static void set_use_cublas(bool enabled);
   static bool use_cublas() noexcept;
 
+  // Optional naive 16x16 FP32 matmul toggle (CUDA only; disabled by default).
+  static void set_use_naive_matmul(bool enabled);
+  static bool use_naive_matmul() noexcept;
+
   // Toggle fused CUDA decode kernels (enabled by default; disable with --no-fusion for ablation).
   void set_use_fusion(bool enabled) noexcept { use_fusion_ = enabled; }
   bool use_fusion() const noexcept { return use_fusion_; }
