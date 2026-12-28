@@ -20,6 +20,7 @@ CSV_OUT="${REPO_ROOT}/bench/results/t4_tinyllama.csv"
 PPL_CSV="${REPO_ROOT}/bench/results/ppl_wikitext2.csv"
 PROFILE_DIR="${REPO_ROOT}/bench/results/profiles"
 PLOT_DIR="${REPO_ROOT}/bench/results/plots"
+SUMMARY_MD="${REPO_ROOT}/bench/results/summary_tables.md"
 SKIP_BUILD=0
 SKIP_LLAMA_CPP=0
 WITH_NSIGHT=0
@@ -293,6 +294,13 @@ if [[ "${RUN_PLOTS}" -eq 1 ]]; then
   fi
   "${PYTHON_BIN}" "${REPO_ROOT}/bench/plot_results.py" "${PLOT_ARGS[@]}"
 fi
+
+echo "==> Rendering Markdown summary tables -> ${SUMMARY_MD}"
+SUMMARY_ARGS=(--bench-csv "${CSV_OUT}" --ppl-csv "${PPL_CSV}" --out "${SUMMARY_MD}")
+if [[ -n "${NCU_CSV}" && -f "${NCU_CSV}" ]]; then
+  SUMMARY_ARGS+=(--ncu-csv "${NCU_CSV}")
+fi
+"${PYTHON_BIN}" "${REPO_ROOT}/scripts/summarize_results.py" "${SUMMARY_ARGS[@]}"
 
 echo ""
 echo "==> Unified benchmark results saved to ${CSV_OUT}"

@@ -44,7 +44,7 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 | **ENG-21** | `[~]` | Custom CUDA INT8 GEMV (`W8A16` + Optional `__dp4a`) | M3b | P2 | QUANT | FR-21, NFR-01, NFR-03, NFR-06 | ENG-19, ENG-20 |
 | **ENG-22** | `[~]` | WikiText-2 Perplexity & Token Agreement Evaluation | M3b | P2 | BENCH | FR-22, NFR-01 | ENG-21 |
 | **ENG-23** | `[~]` | Unified Benchmark Harness, `llama.cpp` Comparison & Plots | M3b | P2 | BENCH | FR-23, NFR-05, NFR-08 | ENG-18, ENG-21 |
-| **ENG-24** | `[ ]` | Roofline Write-Up, Nsight Analysis & Reproducibility Docs | M3b | P2 | DOC | FR-24, NFR-08, NFR-09 | ENG-22, ENG-23 |
+| **ENG-24** | `[~]` | Roofline Write-Up, Nsight Analysis & Reproducibility Docs | M3b | P2 | DOC | FR-24, NFR-08, NFR-09 | ENG-22, ENG-23 |
 | **ENG-25** | `[ ]` | Group-Wise INT4 (`W4A16`) Quantization & CUDA GEMV | M4 | P3 | QUANT | FR-25 | ENG-24 |
 | **ENG-26** | `[ ]` | CUDA Graphs Capture/Replay for Decode Loop | M4 | P3 | OPS | FR-26 | ENG-24 |
 | **ENG-27** | `[ ]` | Multi-Model Llama-Family Support (`Llama-3.2-1B` / `Qwen2.5`) | M4 | P3 | MODEL | FR-27 | ENG-24 |
@@ -355,11 +355,12 @@ This is my end-to-end engineering breakdown for building the inference engine sp
 
 ### ENG-24: Roofline Write-Up, Nsight Analysis & Reproducibility Docs
 - **Priority:** P2 | **Area:** `DOC` | **PRD Refs:** `FR-24`, `NFR-08`, `NFR-09` | **Depends On:** `ENG-22`, `ENG-23`
-- **Files:** `docs/results.md`, `docs/engine.md`, `README.md`
+- **Files:** `docs/results.md`, `docs/engine.md`, `README.md`, `scripts/summarize_results.py`, `tests/test_summarize_results.py`
 - **Tasks:**
-  - [ ] Populate `docs/results.md` with: speedup ladder (Naive FP32 → KV Cache → FP16 → Vectorized GEMV + Fused Ops → INT8), T4 320 GB/s roofline analysis, WikiText-2 perplexity tradeoff, Nsight Compute/Systems breakdown, and honest engineering gap analysis vs. `llama.cpp` (`F16`, `Q8_0`).
-  - [ ] Finalize `docs/engine.md` covering all layouts, kernel designs, `.q8` format, tolerances, and bugs resolved.
-  - [ ] Update `README.md` with exact reproduction steps (`scripts/setup.sh`, `llama.cpp` build flags, benchmark commands) and publish the final headline throughput, bandwidth, and perplexity summary table.
+  - [x] Populate `docs/results.md` with: speedup ladder (Naive FP32 → KV Cache → FP16 → Vectorized GEMV + Fused Ops → INT8), T4 320 GB/s roofline analysis, WikiText-2 perplexity tradeoff, Nsight Compute/Systems breakdown, and honest engineering gap analysis vs. `llama.cpp` (`F16`, `Q8_0`) (plus `scripts/summarize_results.py` for automated CSV-to-Markdown updates).
+  - [x] Finalize `docs/engine.md` covering all layouts, kernel designs, `.q8` format, tolerances, and bugs resolved.
+  - [x] Update `README.md` with exact reproduction steps (`scripts/setup.sh`, `llama.cpp` build flags, benchmark commands) and publish the headline throughput, bandwidth, and perplexity summary table.
+  - [ ] Execute `./scripts/verify_phase3b_gpu.sh --model models/tinyllama --ppl-fallback --ncu` and `./scripts/run_benchmarks.sh --model models/tinyllama --llama-cpp-dir third_party/llama.cpp --with-nsight` on Tesla T4 and populate the measured INT8, WikiText-2 PPL, `llama.cpp`, and Nsight cells in `docs/results.md` and `README.md`.
 - **Acceptance Criteria:**
   - A fresh Tesla T4 host can follow `README.md` + `scripts/setup.sh` to reproduce every reported table and chart.
 

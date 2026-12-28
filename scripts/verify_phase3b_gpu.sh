@@ -288,6 +288,11 @@ PY
       --csv-out "${PPL_CSV_OUT}" \
       "${PPL_EXTRA_ARGS[@]}"
   fi
+  echo "==> Phase 3b summary table"
+  "${PYTHON_BIN}" "${REPO_ROOT}/scripts/summarize_results.py" \
+    --bench-csv "${CSV_OUT}" \
+    --ppl-csv "${PPL_CSV_OUT}" \
+    --ncu-csv /nonexistent || true
 fi
 
 echo "==> Phase 3b GPU verification complete."
