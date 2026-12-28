@@ -87,9 +87,25 @@ This is my living engineering reference for the inference engine. I update it in
 
 ---
 
-## 5. Engineering Decision Log & Gotchas
+## 5. Engineering Decision Log & Bugs Resolved
 
+- **Phase 3b (`ENG-21`) — Separating W8A8 `--use-dp4a` scratch from FP32 `GpuActivationArena`:** During INT8 arena integration, `x_q` (`int8_t*`) and `x_scale` (`float*`) scratch pointers belong exclusively on `GpuActivationArenaF16` (used by both FP16 and INT8 paths); removing stray initializers from the FP32 `GpuActivationArena` fixed the `-DENABLE_CUDA=ON` build cleanly under `-Wall -Wextra`.
+- **Phase 3b (`ENG-20` / `ENG-21`) — `scripts/quantize_int8.py` CLI flag alignment:** `scripts/verify_phase3b_gpu.sh` originally passed `--in` instead of `--model`; aligning both verification and benchmark runners to `--model <dir> --out <file.q8>` ensures automatic offline quantization works cleanly on fresh hosts.
+- **Phase 3a (`ENG-17` / `ENG-18`) — Byte-sized `DeviceBuffer(nbytes)` + `as<T>()` and tiny-fixture position bounds:** Standardizing CUDA tests and `bench_gemv` onto non-templated `DeviceBuffer(nbytes)` with typed `as<T>()` accessors avoided host-side `<cuda_fp16.h>` leakage, while capping tiny-fixture `kv_len` tests to `max_position_embeddings=64` and allowing `1e-5` between vectorized GEMV and tiled GEMM reduction order stabilized all CUDA unit tests.
 - **Phase 2 (`ENG-13`) — HuggingFace `AutoTokenizer` upgrades TinyLlama's `Prepend("▁")` normalizer to `Metaspace(prepend_scheme="first")`:** Raw `tokenizer.json` lists `Sequence([Prepend("▁"), Replace(" ", "▁")])`, which would double-prepend `▁` on leading spaces (`" Hello"` → `"▁▁Hello"`) and prepend `▁` after special tokens (`"<s>Hello"`). HuggingFace `LlamaTokenizerFast` (`AutoTokenizer`) replaces this with `Metaspace(replacement="▁", prepend_scheme="first", split=False)` so `▁` is only prepended at offset `0` when the string doesn't already start with a space. Matching this rule yields 55/55 exact token-ID parity with `AutoTokenizer`.
 - **Phase 1b (`ENG-09`) — GPU FMA vs. x86 CPU non-FMA rounding over long dot products:** On Tesla T4 (`sm_75`), `nvcc` contracts `acc += x[k] * w[k]` into hardware FMA (`fma.rn.f32`, single rounding), whereas default x86 `g++` without `-mfma` rounds multiplication and addition separately. Over `K = 2048` random terms, this causes `~2–4e-5` FP32 drift between GPU and CPU `matmul`, so `test_cuda_ops.cu` uses `1e-4` for `K = 2048` while keeping `1e-5` for shorter ops.
-- **Phase 0 (`ENG-02`) — Keep RoPE `inv_freq` in FP32 even for FP16/BF16 models:** Calling `model.to(dtype=torch.float16)` on a HuggingFace `LlamaForCausalLM` downcasts the non-persistent `rotary_emb.inv_freq` buffer to FP16, causing a `1 ULP` (`9.77e-4`) logit drift against `AutoModelForCausalLM.from_pretrained(..., dtype=torch.float16)` which keeps `inv_freq` in FP32. In both `scripts/make_tiny_fixture.py` and the upcoming C++/CUDA RoPE kernels, inverse frequencies stay in FP32.
+- **Phase 1a (`ENG-05`) — GCC 15 `-Wfree-nonheap-object` warning in test helper:** Refactored `.safetensors` test helper ownership so GCC 15 compiles cleanly with `-Wall -Wextra -Wpedantic -Werror`.
+- **Phase 0 (`ENG-02`) — Keep RoPE `inv_freq` in FP32 even for FP16/BF16 models:** Calling `model.to(dtype=torch.float16)` on a HuggingFace `LlamaForCausalLM` downcasts the non-persistent `rotary_emb.inv_freq` buffer to FP16, causing a `1 ULP` (`9.77e-4`) logit drift against `AutoModelForCausalLM.from_pretrained(..., dtype=torch.float16)` which keeps `inv_freq` in FP32. In both `scripts/make_tiny_fixture.py` and C++/CUDA RoPE kernels, inverse frequencies stay in FP32.
 - **Phase 0 (`ENG-02` / `ENG-03`) — Deterministic CI fixture & golden reference:** Checked in `tests/fixtures/tiny_llama/` (seed `42`, FP32, 21 tensors, 106,816 params, 419.3 KiB, `model.safetensors` SHA-256 `24c6f595b94be92a870ceba72ce4c46a78ff9762f7daa8b4655d50d203e752b5`) alongside its 8-token PyTorch eager-attention golden logits and 6 layer dumps under `tests/fixtures/tiny_llama/golden/` (`top-5` last-token IDs: `[11, 71, 148, 149, 166]`). All Phase 1 C++ CI parity tests run directly against these files without needing PyTorch installed in CI.
+
+---
+
+## 6. Artifact & Verification Map
+
+| Component | Key Source Files | Verification Target / Script |
+| :--- | :--- | :--- |
+| Config, `.safetensors`, `.q8`, BPE | `src/core/{config,json,safetensors,q8_loader,tokenizer}.*` | `test_config`, `test_safetensors`, `test_q8_loader`, `test_tokenizer` |
+| CPU FP32 ops & forward pass | `src/ops/cpu/*`, `src/model/{llama,kv_cache,sampler}.*` | `test_cpu_ops`, `test_forward_cpu`, `test_kv_cache_unit`, `test_kv_cache`, `test_sampler` |
+| CUDA arenas, FP32/FP16/INT8 kernels | `src/ops/cuda/*` | `test_cuda_arena`, `test_cuda_ops`, `test_forward_cuda`, `test_kv_cache_cuda`, `test_fp16_parity`, `test_gemv`, `test_gemm`, `test_fused_ops`, `test_gemv_int8` |
+| Quantizer & perplexity eval | `scripts/{quantize_int8,eval_ppl,summarize_results}.py` | `tests/test_eval_ppl.py`, `tests/test_summarize_results.py`, `scripts/verify_phase3b_gpu.sh` |
+| Benchmark harness & plotting | `bench/{bench_engine.cpp,bench_stats.hpp,bench_gemv.cu,parse_llama_cpp.py,plot_results.py}` | `test_bench_engine`, `tests/test_bench_tools.py`, `scripts/run_benchmarks.sh` |
